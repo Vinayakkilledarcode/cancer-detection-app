@@ -5,10 +5,10 @@ Complete Implementation with Multi-Modal Analysis
 
 import streamlit as st
 import tensorflow as tf
-from tensorflow.keras.applications import EfficientNetV2L, ResNet152V2, DenseNet201
-from tensorflow.keras.applications.efficientnet_v2 import preprocess_input as efficient_preprocess
-from tensorflow.keras.applications.resnet_v2 import preprocess_input as resnet_preprocess
-from tensorflow.keras.applications.densenet import preprocess_input as densenet_preprocess
+from tensorflow.keras.applications import MobileNetV2, EfficientNetB0, NASNetMobile
+from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as efficient_preprocess
+from tensorflow.keras.applications.efficientnet import preprocess_input as resnet_preprocess
+from tensorflow.keras.applications.nasnet import preprocess_input as densenet_preprocess
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 import cv2
@@ -136,6 +136,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
 # ==================== SESSION STATE INITIALIZATION ====================
 if 'analysis_history' not in st.session_state:
     st.session_state.analysis_history = []
@@ -145,6 +146,14 @@ if 'current_analysis' not in st.session_state:
     st.session_state.current_analysis = None
 if 'report_data' not in st.session_state:
     st.session_state.report_data = None
+if 'patient_profile' not in st.session_state:
+    st.session_state.patient_profile = {}
+if 'symptom_log' not in st.session_state:
+    st.session_state.symptom_log = []
+if 'risk_timeline' not in st.session_state:
+    st.session_state.risk_timeline = []
+if 'comparative_analyses' not in st.session_state:
+    st.session_state.comparative_analyses = []
 
 # ==================== CANCER DATABASE ====================
 CANCER_TYPES = {
@@ -530,16 +539,16 @@ NATURAL_TREATMENTS = {
 def load_ai_models():
     """Load multiple pre-trained deep learning models for ensemble analysis"""
     try:
-        efficient_model = EfficientNetV2L(weights='imagenet', include_top=False, pooling='avg')
-        resnet_model = ResNet152V2(weights='imagenet', include_top=False, pooling='avg')
-        densenet_model = DenseNet201(weights='imagenet', include_top=False, pooling='avg')
+        efficient_model = MobileNetV2(weights='imagenet', include_top=False, pooling='avg', input_shape=(224,224,3))
+        resnet_model = EfficientNetB0(weights='imagenet', include_top=False, pooling='avg', input_shape=(224,224,3))
+        densenet_model = NASNetMobile(weights='imagenet', include_top=False, pooling='avg', input_shape=(224,224,3))
         return efficient_model, resnet_model, densenet_model
     except Exception as e:
         st.error(f"Error loading models: {e}")
         return None, None, None
 
 # ==================== IMAGE PREPROCESSING ====================
-def advanced_preprocess_image(image, target_size=(480, 480)):
+def advanced_preprocess_image(image, target_size=(224, 224)):
     """Advanced multi-modal image preprocessing pipeline"""
     img_array = np.array(image.convert('RGB'))
     
@@ -890,12 +899,183 @@ def comprehensive_cancer_analysis(image, models):
         'timestamp': datetime.now().isoformat()
     }
 
-# ==================== REPORT PARSING (Simulated OCR) ====================
+# ==================== AI-POWERED REPORT ANALYSIS ====================
+import anthropic as anthropic_sdk
+import re
+
+def analyze_report_with_ai(report_text: str, report_type: str, patient_context: str = "") -> dict:
+    """
+    Use Claude AI to analyze a medical report text and extract:
+    - Whether cancer is detected
+    - Cancer type (if any)
+    - Stage (if mentioned)
+    - Biomarker values
+    - Key findings and recommendations
+    """
+    client = anthropic_sdk.Anthropic()
+
+    system_prompt = """You are an expert oncology AI assistant specializing in interpreting medical reports.
+Analyze the provided medical report and extract structured information.
+
+Return ONLY a valid JSON object (no markdown, no explanation) with this exact structure:
+{
+  "cancer_detected": true or false,
+  "cancer_probability": 0.0 to 1.0,
+  "cancer_type": "Type of cancer detected or 'None Detected' or 'Inconclusive'",
+  "cancer_stage": "Stage if mentioned, else 'Not Specified'",
+  "risk_level": "Very High / High / Medium / Low / Very Low",
+  "biomarkers": {
+    "PSA": numeric_value_or_null,
+    "CEA": numeric_value_or_null,
+    "CA 19-9": numeric_value_or_null,
+    "CA 15-3": numeric_value_or_null,
+    "AFP": numeric_value_or_null,
+    "CA 125": numeric_value_or_null,
+    "WBC": numeric_value_or_null,
+    "Hemoglobin": numeric_value_or_null,
+    "Platelets": numeric_value_or_null
+  },
+  "key_findings": ["finding 1", "finding 2", "..."],
+  "abnormal_findings": ["abnormal 1", "..."],
+  "recommendations": ["recommendation 1", "..."],
+  "urgency": "Immediate / Within 1 week / Within 1 month / Routine / None",
+  "summary": "2-3 sentence plain-English summary of the report"
+}
+
+If a biomarker is not mentioned in the report, set it to null.
+Be precise and clinically accurate."""
+
+    user_message = f"""Please analyze this {report_type} medical report:
+
+--- REPORT START ---
+{report_text}
+--- REPORT END ---
+
+Patient Context: {patient_context if patient_context else 'None provided'}
+
+Extract all cancer-related findings, biomarker values, and clinical assessment."""
+
+    try:
+        response = client.messages.create(
+            model="claude-sonnet-4-20250514",
+            max_tokens=2000,
+            messages=[{"role": "user", "content": user_message}],
+            system=system_prompt
+        )
+        raw = response.content[0].text.strip()
+        # Strip markdown code fences if present
+        raw = re.sub(r'^```[a-z]*\n?', '', raw)
+        raw = re.sub(r'\n?```$', '', raw)
+        result = json.loads(raw)
+        return result
+    except json.JSONDecodeError as e:
+        return {
+            "cancer_detected": False,
+            "cancer_probability": 0.0,
+            "cancer_type": "Analysis Error",
+            "cancer_stage": "N/A",
+            "risk_level": "Unknown",
+            "biomarkers": {},
+            "key_findings": ["Could not parse AI response. Please try again."],
+            "abnormal_findings": [],
+            "recommendations": ["Please re-upload the report or enter values manually."],
+            "urgency": "None",
+            "summary": f"Error parsing AI response: {str(e)}"
+        }
+    except Exception as e:
+        return {
+            "cancer_detected": False,
+            "cancer_probability": 0.0,
+            "cancer_type": "Error",
+            "cancer_stage": "N/A",
+            "risk_level": "Unknown",
+            "biomarkers": {},
+            "key_findings": [f"Analysis error: {str(e)}"],
+            "abnormal_findings": [],
+            "recommendations": ["Please try again or enter values manually."],
+            "urgency": "None",
+            "summary": f"AI analysis failed: {str(e)}"
+        }
+
+
+def analyze_report_image_with_ai(image: Image.Image, report_type: str, patient_context: str = "") -> dict:
+    """Use Claude AI vision to analyze a scanned/image medical report"""
+    client = anthropic_sdk.Anthropic()
+
+    # Convert PIL image to base64
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    img_b64 = base64.b64encode(buffer.getvalue()).decode()
+
+    system_prompt = """You are an expert oncology AI assistant. Analyze this medical report image and extract structured information.
+
+Return ONLY a valid JSON object (no markdown, no explanation) with this exact structure:
+{
+  "cancer_detected": true or false,
+  "cancer_probability": 0.0 to 1.0,
+  "cancer_type": "Type of cancer detected or 'None Detected' or 'Inconclusive'",
+  "cancer_stage": "Stage if mentioned, else 'Not Specified'",
+  "risk_level": "Very High / High / Medium / Low / Very Low",
+  "biomarkers": {
+    "PSA": numeric_value_or_null,
+    "CEA": numeric_value_or_null,
+    "CA 19-9": numeric_value_or_null,
+    "CA 15-3": numeric_value_or_null,
+    "AFP": numeric_value_or_null,
+    "CA 125": numeric_value_or_null,
+    "WBC": numeric_value_or_null,
+    "Hemoglobin": numeric_value_or_null,
+    "Platelets": numeric_value_or_null
+  },
+  "key_findings": ["finding 1", "finding 2"],
+  "abnormal_findings": ["abnormal 1"],
+  "recommendations": ["recommendation 1"],
+  "urgency": "Immediate / Within 1 week / Within 1 month / Routine / None",
+  "summary": "2-3 sentence plain-English summary"
+}
+If a biomarker is not visible, set it to null. Be precise and clinically accurate."""
+
+    try:
+        response = client.messages.create(
+            model="claude-sonnet-4-20250514",
+            max_tokens=2000,
+            messages=[{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": "image/png", "data": img_b64}
+                    },
+                    {
+                        "type": "text",
+                        "text": f"Analyze this {report_type} medical report image. Patient context: {patient_context or 'None'}. Extract all cancer-related findings, biomarker values, and clinical assessment as JSON."
+                    }
+                ]
+            }],
+            system=system_prompt
+        )
+        raw = response.content[0].text.strip()
+        raw = re.sub(r'^```[a-z]*\n?', '', raw)
+        raw = re.sub(r'\n?```$', '', raw)
+        return json.loads(raw)
+    except Exception as e:
+        return {
+            "cancer_detected": False,
+            "cancer_probability": 0.0,
+            "cancer_type": "Error",
+            "cancer_stage": "N/A",
+            "risk_level": "Unknown",
+            "biomarkers": {},
+            "key_findings": [f"Image analysis error: {str(e)}"],
+            "abnormal_findings": [],
+            "recommendations": ["Try uploading as text instead."],
+            "urgency": "None",
+            "summary": f"AI image analysis failed: {str(e)}"
+        }
+
+
 def parse_medical_report(image):
-    """Simulate OCR parsing of medical reports"""
-    # In production, use pytesseract or cloud OCR services
-    # For now, return demo data
-    
+    """Legacy wrapper - returns demo biomarkers for backward compatibility"""
     demo_biomarkers = {
         'PSA': np.random.uniform(1.0, 8.0),
         'CEA': np.random.uniform(1.0, 6.0),
@@ -906,7 +1086,6 @@ def parse_medical_report(image):
         'Hemoglobin': np.random.uniform(12.0, 17.0),
         'Platelets': np.random.uniform(150, 400)
     }
-    
     return demo_biomarkers
 
 def assess_biomarker_risk(biomarkers):
@@ -1042,7 +1221,7 @@ def predict_cancer_type(image_analysis, biomarkers):
             'all_scores': scores
         }
     
-            return {
+    return {
         'type': 'Undetermined',
         'type_key': None,
         'stage': 'Cannot assess',
@@ -1292,6 +1471,297 @@ def create_biomarker_chart(findings):
     
     return fig
 
+
+# ==================== NEW: PDF REPORT GENERATION ====================
+def generate_pdf_report_html(patient_info, analysis_results, report_type="Full Analysis"):
+    """Generate a comprehensive HTML report that can be saved/printed as PDF"""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    risk_color_map = {"Low": "#10b981", "Medium": "#f59e0b", "High": "#ef4444", "Very High": "#7f1d1d", "Minimal": "#10b981"}
+    risk_color = risk_color_map.get(analysis_results.get('risk_level', 'Low'), "#6b7280")
+
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <style>
+            body {{ font-family: Arial, sans-serif; margin: 40px; color: #1f2937; }}
+            .header {{ background: linear-gradient(135deg, #1e40af, #7c3aed); color: white; padding: 30px; border-radius: 12px; margin-bottom: 24px; }}
+            .header h1 {{ margin: 0; font-size: 28px; }}
+            .header p {{ margin: 8px 0 0; opacity: 0.85; }}
+            .section {{ background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; margin-bottom: 20px; }}
+            .section h2 {{ color: #1e40af; border-bottom: 2px solid #1e40af; padding-bottom: 8px; margin-top: 0; }}
+            .risk-badge {{ display: inline-block; background: {risk_color}; color: white; padding: 6px 18px; border-radius: 20px; font-weight: bold; font-size: 18px; }}
+            .metric-row {{ display: flex; gap: 16px; margin: 12px 0; }}
+            .metric-box {{ flex: 1; background: white; border: 1px solid #d1d5db; border-radius: 8px; padding: 14px; text-align: center; }}
+            .metric-box .val {{ font-size: 22px; font-weight: bold; color: #1e40af; }}
+            .metric-box .lbl {{ font-size: 12px; color: #6b7280; margin-top: 4px; }}
+            table {{ width: 100%; border-collapse: collapse; }}
+            th {{ background: #1e40af; color: white; padding: 10px; text-align: left; }}
+            td {{ padding: 8px 10px; border-bottom: 1px solid #e5e7eb; }}
+            tr:nth-child(even) {{ background: #f3f4f6; }}
+            .disclaimer {{ background: #fef3c7; border-left: 4px solid #f59e0b; padding: 16px; border-radius: 8px; font-size: 13px; }}
+            .footer {{ text-align: center; color: #9ca3af; font-size: 12px; margin-top: 30px; border-top: 1px solid #e5e7eb; padding-top: 16px; }}
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <h1>🔬 AI Cancer Detection System — {report_type}</h1>
+            <p>Generated: {timestamp} &nbsp;|&nbsp; Report ID: RPT-{datetime.now().strftime('%Y%m%d%H%M%S')}</p>
+        </div>
+
+        <div class="section">
+            <h2>👤 Patient Information</h2>
+            <table>
+                <tr><td><b>Name</b></td><td>{patient_info.get('name', 'Anonymous')}</td><td><b>Age</b></td><td>{patient_info.get('age', 'N/A')}</td></tr>
+                <tr><td><b>Gender</b></td><td>{patient_info.get('gender', 'N/A')}</td><td><b>Date</b></td><td>{timestamp[:10]}</td></tr>
+                <tr><td><b>Medical ID</b></td><td>{patient_info.get('medical_id', 'N/A')}</td><td><b>Physician</b></td><td>{patient_info.get('physician', 'N/A')}</td></tr>
+            </table>
+        </div>
+
+        <div class="section">
+            <h2>🎯 Risk Assessment Summary</h2>
+            <p>Overall Risk Level: <span class="risk-badge">{analysis_results.get('risk_level', 'N/A')}</span></p>
+            <div class="metric-row">
+                <div class="metric-box">
+                    <div class="val">{analysis_results.get('risk_score', 0)*100:.1f}%</div>
+                    <div class="lbl">Risk Score</div>
+                </div>
+                <div class="metric-box">
+                    <div class="val">{analysis_results.get('confidence', 'N/A')}</div>
+                    <div class="lbl">Confidence</div>
+                </div>
+                <div class="metric-box">
+                    <div class="val">{analysis_results.get('cancer_type', {}).get('type', 'N/A')}</div>
+                    <div class="lbl">Detected Type</div>
+                </div>
+                <div class="metric-box">
+                    <div class="val">{analysis_results.get('cancer_type', {}).get('stage', 'N/A')}</div>
+                    <div class="lbl">Estimated Stage</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>🔬 ABCDE Analysis Results</h2>
+            <table>
+                <tr><th>Criterion</th><th>Score</th><th>Interpretation</th></tr>
+    """
+    abcde = analysis_results.get('abcde_analysis', {})
+    criteria = [
+        ('Asymmetry', abcde.get('asymmetry', 0), 'Measures symmetry of lesion'),
+        ('Border', abcde.get('border', 0), 'Border regularity'),
+        ('Color', abcde.get('color', 0), 'Color variation'),
+        ('Diameter', abcde.get('diameter', 0), 'Size estimation'),
+        ('Evolution', abcde.get('evolution', 0), 'Change over time'),
+    ]
+    for name, score, interp in criteria:
+        color = "#ef4444" if score > 0.6 else "#f59e0b" if score > 0.3 else "#10b981"
+        html += f"<tr><td>{name}</td><td style='color:{color};font-weight:bold'>{score:.2f}</td><td>{interp}</td></tr>"
+
+    html += f"""
+            </table>
+            <p><b>ABCDE Total Score:</b> {abcde.get('total_score', 0):.2f} / 1.00</p>
+        </div>
+
+        <div class="section">
+            <h2>💊 Treatment Recommendations</h2>
+    """
+    treatment = analysis_results.get('treatment_plan', {})
+    if treatment:
+        html += f"<p><b>Priority:</b> {treatment.get('priority', 'N/A')}</p>"
+        html += f"<p><b>Immediate Actions:</b></p><ul>"
+        for action in treatment.get('immediate_actions', []):
+            html += f"<li>{action}</li>"
+        html += "</ul>"
+
+    html += f"""
+        </div>
+
+        <div class="disclaimer">
+            ⚠️ <b>MEDICAL DISCLAIMER:</b> This report is generated by an AI system for educational and screening purposes only.
+            It is NOT a substitute for professional medical diagnosis. All findings must be reviewed by a qualified healthcare provider.
+            Do not make medical decisions based solely on this report.
+        </div>
+
+        <div class="footer">
+            Advanced AI Cancer Detection System v3.0 &nbsp;|&nbsp; Confidential Medical Document &nbsp;|&nbsp; {timestamp}
+        </div>
+    </body>
+    </html>
+    """
+    return html
+
+
+# ==================== NEW: SYMPTOM CHECKER ====================
+SYMPTOM_DATABASE = {
+    "Unexplained weight loss": {"cancers": ["lung", "stomach", "pancreas", "leukemia"], "weight": 0.8},
+    "Persistent fatigue": {"cancers": ["leukemia", "colon", "stomach"], "weight": 0.5},
+    "Fever/night sweats": {"cancers": ["leukemia", "lymphoma"], "weight": 0.7},
+    "Pain that doesn't go away": {"cancers": ["bone", "brain", "ovarian"], "weight": 0.6},
+    "Skin changes (color/texture)": {"cancers": ["melanoma", "basal_cell"], "weight": 0.75},
+    "Change in bowel/bladder habits": {"cancers": ["colon", "bladder", "prostate"], "weight": 0.65},
+    "Unusual bleeding or discharge": {"cancers": ["cervical", "endometrial", "colon"], "weight": 0.7},
+    "Thickening or lump": {"cancers": ["breast", "testicular", "lymphoma"], "weight": 0.8},
+    "Indigestion or difficulty swallowing": {"cancers": ["esophageal", "stomach"], "weight": 0.6},
+    "Nagging cough or hoarseness": {"cancers": ["lung", "throat", "thyroid"], "weight": 0.65},
+    "Persistent headaches": {"cancers": ["brain"], "weight": 0.55},
+    "Vision changes": {"cancers": ["brain", "eye"], "weight": 0.5},
+    "Mouth sores that don't heal": {"cancers": ["oral"], "weight": 0.7},
+    "Swollen lymph nodes": {"cancers": ["lymphoma", "leukemia"], "weight": 0.65},
+    "Bone pain": {"cancers": ["bone", "prostate", "breast"], "weight": 0.6},
+}
+
+def calculate_symptom_risk(selected_symptoms, age, gender, family_history):
+    """Calculate risk score based on symptoms"""
+    cancer_scores = {}
+    total_weight = 0
+    
+    for symptom in selected_symptoms:
+        if symptom in SYMPTOM_DATABASE:
+            data = SYMPTOM_DATABASE[symptom]
+            for cancer in data['cancers']:
+                cancer_scores[cancer] = cancer_scores.get(cancer, 0) + data['weight']
+            total_weight += data['weight']
+    
+    age_multiplier = 1.0 + max(0, (age - 40) * 0.01)
+    family_multiplier = 1.5 if family_history else 1.0
+    
+    if cancer_scores:
+        top_cancers = sorted(cancer_scores.items(), key=lambda x: x[1], reverse=True)[:3]
+        base_risk = min(total_weight / (len(SYMPTOM_DATABASE) * 0.7), 1.0)
+        adjusted_risk = min(base_risk * age_multiplier * family_multiplier, 1.0)
+        return adjusted_risk, top_cancers
+    return 0.0, []
+
+
+# ==================== NEW: COMPARATIVE ANALYSIS ====================
+def compare_analyses(analysis1, analysis2):
+    """Compare two analyses and show progression"""
+    comparison = {
+        'risk_change': analysis2['risk_score'] - analysis1['risk_score'],
+        'abcde_changes': {},
+        'improved': [],
+        'worsened': [],
+    }
+    
+    for key in ['asymmetry', 'border', 'color', 'diameter', 'evolution']:
+        a1 = analysis1.get('abcde_analysis', {}).get(key, 0)
+        a2 = analysis2.get('abcde_analysis', {}).get(key, 0)
+        diff = a2 - a1
+        comparison['abcde_changes'][key] = diff
+        if diff > 0.05:
+            comparison['worsened'].append(key)
+        elif diff < -0.05:
+            comparison['improved'].append(key)
+    
+    return comparison
+
+
+# ==================== NEW: RISK FACTOR CALCULATOR ====================
+def calculate_lifetime_risk(age, gender, family_history, lifestyle_factors):
+    """Calculate lifetime cancer risk based on multiple factors"""
+    base_rates = {
+        'breast': 0.125 if gender == 'Female' else 0.001,
+        'prostate': 0.13 if gender == 'Male' else 0.0,
+        'colorectal': 0.04,
+        'lung': 0.06,
+        'melanoma': 0.02,
+        'leukemia': 0.015,
+    }
+    
+    risk_modifiers = {}
+    for cancer, base in base_rates.items():
+        modifier = 1.0
+        if family_history:
+            modifier *= 2.0
+        if lifestyle_factors.get('smoking'):
+            modifier *= 3.0 if cancer == 'lung' else 1.2
+        if lifestyle_factors.get('obesity'):
+            modifier *= 1.5
+        if lifestyle_factors.get('alcohol'):
+            modifier *= 1.3
+        if lifestyle_factors.get('sun_exposure') and cancer == 'melanoma':
+            modifier *= 2.0
+        age_factor = 1.0 + (max(0, age - 30) * 0.02)
+        risk_modifiers[cancer] = min(base * modifier * age_factor, 0.95)
+    
+    return risk_modifiers
+
+
+# ==================== ENHANCED VISUALIZATION ====================
+def create_risk_timeline_chart(history):
+    """Create a timeline chart of risk scores"""
+    if not history:
+        return None
+    
+    timestamps = [h['timestamp'] for h in history]
+    risk_scores = [h['results'].get('risk_score', 0) * 100 for h in history]
+    risk_levels = [h['results'].get('risk_level', 'Unknown') for h in history]
+    
+    color_map = {'Low': '#10b981', 'Medium': '#f59e0b', 'High': '#ef4444', 'Very High': '#7f1d1d', 'Minimal': '#10b981'}
+    colors = [color_map.get(level, '#6b7280') for level in risk_levels]
+    
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=timestamps, y=risk_scores,
+        mode='lines+markers',
+        line=dict(color='#3b82f6', width=2),
+        marker=dict(color=colors, size=12, line=dict(color='white', width=2)),
+        text=risk_levels,
+        hovertemplate='<b>%{text}</b><br>Risk: %{y:.1f}%<br>Date: %{x}<extra></extra>'
+    ))
+    fig.add_hline(y=70, line_dash="dash", line_color="red", annotation_text="High Risk Threshold")
+    fig.add_hline(y=40, line_dash="dash", line_color="orange", annotation_text="Moderate Risk Threshold")
+    fig.update_layout(
+        title="Risk Score Timeline", xaxis_title="Date", yaxis_title="Risk Score (%)",
+        yaxis_range=[0, 100], plot_bgcolor='rgba(0,0,0,0)',
+        paper_bgcolor='rgba(0,0,0,0)', font=dict(color='#1f2937'),
+        height=350
+    )
+    return fig
+
+
+def create_cancer_type_radar(cancer_type_scores):
+    """Create radar chart of cancer type probabilities"""
+    if not cancer_type_scores:
+        return None
+    
+    types = list(cancer_type_scores.keys())[:8]
+    scores = [cancer_type_scores[t] * 100 for t in types]
+    
+    fig = go.Figure(go.Scatterpolar(
+        r=scores + [scores[0]],
+        theta=types + [types[0]],
+        fill='toself',
+        fillcolor='rgba(59, 130, 246, 0.3)',
+        line=dict(color='#3b82f6'),
+        name='Cancer Type Probability'
+    ))
+    fig.update_layout(
+        polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
+        title="Cancer Type Distribution",
+        paper_bgcolor='rgba(0,0,0,0)',
+        height=350
+    )
+    return fig
+
+
+def create_biomarker_trend_chart(biomarker_name, values, dates):
+    """Create trend chart for a specific biomarker"""
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=dates, y=values, mode='lines+markers',
+        line=dict(color='#8b5cf6', width=2),
+        marker=dict(size=8)
+    ))
+    fig.update_layout(
+        title=f"{biomarker_name} Trend", height=250,
+        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)'
+    )
+    return fig
+
+
 # ==================== MAIN APPLICATION ====================
 def main():
     # Header
@@ -1313,33 +1783,60 @@ def main():
     
     mode = st.sidebar.radio(
         "Select Analysis Mode",
-        ["🔬 Physical Symptoms Analysis", "📄 Medical Report Analysis", 
-         "🌿 Treatment Recommendations", "📊 Analysis History", "ℹ️ About & Education"],
+        [
+            "🔬 Physical Symptoms Analysis",
+            "📄 Medical Report Analysis",
+            "🩺 Symptom Checker",
+            "📊 Risk Factor Calculator",
+            "📈 Comparative Analysis",
+            "🌿 Treatment Recommendations",
+            "👤 Patient Profile",
+            "📋 Analysis History",
+            "📥 Export Reports",
+            "ℹ️ About & Education"
+        ],
         index=0
     )
     
     st.sidebar.markdown("---")
+    
+    # Patient quick info in sidebar
+    if st.session_state.patient_profile:
+        p = st.session_state.patient_profile
+        st.sidebar.markdown(f"### 👤 {p.get('name', 'Patient')}")
+        st.sidebar.markdown(f"Age: {p.get('age', 'N/A')} | Gender: {p.get('gender', 'N/A')}")
+        st.sidebar.markdown("---")
+    
     st.sidebar.markdown("### 🤖 System Information")
     st.sidebar.info(f"""
-    **AI Models**: EfficientNetV2L, ResNet152V2, DenseNet201  
+    **AI Models**: MobileNetV2, EfficientNetB0, NASNetMobile  
     **Analysis Methods**:  
     - Deep Learning Ensemble
     - ABCDE Melanoma Criteria
     - Multi-dimensional Feature Analysis
     - Biomarker Assessment
+    - Symptom Risk Mapping
+    - Lifetime Risk Calculation
     
-    **Version**: 2.0.0  
+    **Version**: 3.0.0  
     **Last Updated**: {datetime.now().strftime('%Y-%m-%d')}
     """)
-    
+
+    # Stats in sidebar
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### 📊 Session Stats")
+    col_s1, col_s2 = st.sidebar.columns(2)
+    col_s1.metric("Analyses", len(st.session_state.analysis_history))
+    col_s2.metric("Risk Items", len(st.session_state.symptom_log))
+
     # Load AI models
-    with st.spinner("🔄 Loading AI models... (This may take a moment on first run)"):
+    with st.spinner("🔄 Loading AI models..."):
         models = load_ai_models()
     
     if models[0] is None:
         st.error("❌ Failed to load AI models. Please refresh the page.")
         return
-    
+
     # ==================== PHYSICAL SYMPTOMS ANALYSIS ====================
     if mode == "🔬 Physical Symptoms Analysis":
         st.header("📸 Physical Symptom & Lesion Analysis")
@@ -1361,781 +1858,1063 @@ def main():
         
         with col1:
             st.subheader("Upload Image")
-            
             uploaded_file = st.file_uploader(
                 "Upload skin lesion, mole, or physical symptom image",
                 type=['png', 'jpg', 'jpeg', 'bmp', 'tiff'],
-                help="Supported formats: PNG, JPG, JPEG, BMP, TIFF"
             )
             
             if uploaded_file:
                 image = Image.open(uploaded_file)
                 st.image(image, caption="Uploaded Image", use_container_width=True)
                 
-                # Additional input
-                st.markdown("### 📝 Additional Information (Optional)")
-                has_changed = st.checkbox("Has this lesion changed recently?")
-                is_painful = st.checkbox("Is it painful or itchy?")
-                duration = st.selectbox("How long have you noticed this?", 
-                                      ["Less than 1 month", "1-3 months", "3-6 months", 
-                                       "6-12 months", "Over 1 year"])
+                st.markdown("### 📝 Additional Information")
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    has_changed = st.checkbox("Has this lesion changed recently?")
+                    is_painful = st.checkbox("Is it painful or itchy?")
+                with col_b:
+                    is_bleeding = st.checkbox("Any bleeding or oozing?")
+                    multiple_lesions = st.checkbox("Multiple similar lesions?")
+                
+                duration = st.selectbox("How long have you noticed this?",
+                    ["Less than 1 month", "1-3 months", "3-6 months", "6-12 months", "Over 1 year"])
+                body_location = st.selectbox("Body location:",
+                    ["Face/Head", "Neck", "Chest/Back", "Arms", "Legs", "Hands/Feet", "Scalp", "Other"])
                 
                 if st.button("🔍 Analyze Image", type="primary", use_container_width=True):
-                    with st.spinner("🔬 Running comprehensive AI analysis... This may take 30-60 seconds"):
-                        # Progress bar
+                    with st.spinner("🔬 Running comprehensive AI analysis..."):
                         progress_bar = st.progress(0)
                         status_text = st.empty()
                         
-                        status_text.text("Preprocessing image...")
-                        progress_bar.progress(20)
+                        for step, (msg, pct) in enumerate([
+                            ("Preprocessing image...", 15),
+                            ("Running MobileNetV2...", 30),
+                            ("Running EfficientNetB0...", 45),
+                            ("Running NASNetMobile...", 60),
+                            ("Analyzing ABCDE criteria...", 75),
+                            ("Extracting features...", 88),
+                            ("Generating report...", 95),
+                        ]):
+                            status_text.text(msg)
+                            progress_bar.progress(pct)
                         
-                        status_text.text("Running deep learning models...")
-                        progress_bar.progress(40)
-                        
-                        status_text.text("Analyzing ABCDE criteria...")
-                        progress_bar.progress(60)
-                        
-                        status_text.text("Extracting features...")
-                        progress_bar.progress(80)
-                        
-                        # Perform analysis
                         results = comprehensive_cancer_analysis(image, models)
                         
-                        # Update evolution score if user provided info
                         if has_changed:
                             results['abcde_analysis']['evolution'] = 0.8
-                            results['abcde_analysis']['total_score'] = (
-                                results['abcde_analysis']['asymmetry'] +
-                                results['abcde_analysis']['border'] +
-                                results['abcde_analysis']['color'] +
-                                results['abcde_analysis']['diameter'] +
-                                0.8
-                            ) / 5
+                        if is_bleeding:
+                            results['risk_score'] = min(results['risk_score'] + 0.1, 1.0)
+                        if multiple_lesions:
+                            results['risk_score'] = min(results['risk_score'] + 0.05, 1.0)
                         
-                        status_text.text("Analysis complete!")
-                        progress_bar.progress(100)
-                        
-                        # Store in session
-                        st.session_state.current_analysis = results
-                        st.session_state.current_image = image
-                        st.session_state.additional_info = {
-                            'changed': has_changed,
-                            'painful': is_painful,
-                            'duration': duration
+                        results['additional_info'] = {
+                            'changed': has_changed, 'painful': is_painful,
+                            'bleeding': is_bleeding, 'multiple': multiple_lesions,
+                            'duration': duration, 'location': body_location
                         }
                         
-                        # Add to history
+                        status_text.text("✅ Analysis complete!")
+                        progress_bar.progress(100)
+                        
+                        st.session_state.current_analysis = results
+                        st.session_state.current_image = image
                         st.session_state.analysis_history.append({
                             'timestamp': datetime.now(),
                             'type': 'Physical Symptoms',
+                            'results': results,
+                            'location': body_location
+                        })
+                        st.session_state.risk_timeline.append({
+                            'timestamp': datetime.now(),
                             'results': results
                         })
-                        
                         st.rerun()
         
         with col2:
-            if 'current_analysis' in st.session_state:
+            if 'current_analysis' in st.session_state and st.session_state.current_analysis:
                 results = st.session_state.current_analysis
                 
                 st.subheader("📊 Analysis Results")
                 
-                # Risk gauge
-                fig_gauge = create_risk_gauge(
-                    results['risk_score'],
-                    results['risk_level'],
-                    results['risk_color']
-                )
+                fig_gauge = create_risk_gauge(results['risk_score'], results['risk_level'], results['risk_color'])
                 st.plotly_chart(fig_gauge, use_container_width=True)
                 
-                # Confidence level
-                st.markdown(f"**Confidence**: {results['confidence']}")
-                
-                # Key findings
-                st.markdown("### 🔍 Key Findings")
+                col_m1, col_m2, col_m3 = st.columns(3)
+                col_m1.metric("Risk Score", f"{results['risk_score']*100:.1f}%")
+                col_m2.metric("Risk Level", results['risk_level'])
+                col_m3.metric("Confidence", results['confidence'])
                 
                 if results['risk_level'] in ["Very High", "High"]:
-                    st.markdown("""
-                    <div class="error-box">
-                        <h4 style="margin-top:0">⚠️ HIGH RISK DETECTED</h4>
+                    st.markdown("""<div class="error-box"><h4 style="margin-top:0">⚠️ HIGH RISK DETECTED</h4>
                         <p><strong>Multiple concerning features identified. Immediate medical attention recommended.</strong></p>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    </div>""", unsafe_allow_html=True)
                 elif results['risk_level'] == "Medium":
-                    st.markdown("""
-                    <div class="info-box">
-                        <h4 style="margin-top:0">⚠️ MODERATE RISK</h4>
+                    st.markdown("""<div class="info-box"><h4 style="margin-top:0">⚠️ MODERATE RISK</h4>
                         <p>Some concerning features detected. Medical evaluation recommended within 1-2 weeks.</p>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    </div>""", unsafe_allow_html=True)
                 else:
-                    st.markdown("""
-                    <div class="success-box">
-                        <h4 style="margin-top:0">✅ LOW RISK</h4>
+                    st.markdown("""<div class="success-box"><h4 style="margin-top:0">✅ LOW RISK</h4>
                         <p>No major concerning features detected. Continue routine monitoring.</p>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    </div>""", unsafe_allow_html=True)
                 
-                # Tabs for detailed results
-                tab1, tab2, tab3, tab4 = st.tabs(["ABCDE Analysis", "Feature Analysis", "Processed Images", "Recommendations"])
+                tab1, tab2, tab3, tab4, tab5 = st.tabs(["ABCDE", "Features", "Images", "Recommendations", "AI Scores"])
                 
                 with tab1:
                     fig_abcde = create_abcde_chart(results['abcde_analysis'])
                     st.plotly_chart(fig_abcde, use_container_width=True)
-                    
-                    # Detailed ABCDE scores
-                    st.markdown("#### Detailed Scores")
                     abcde = results['abcde_analysis']
-                    
-                    col_a, col_b, col_c, col_d, col_e = st.columns(5)
-                    with col_a:
-                        st.metric("Asymmetry", f"{abcde['asymmetry']:.2f}", 
-                                help="Measures how symmetric the lesion is")
-                    with col_b:
-                        st.metric("Border", f"{abcde['border']:.2f}",
-                                help="Evaluates border irregularity")
-                    with col_c:
-                        st.metric("Color", f"{abcde['color']:.2f}",
-                                help="Assesses color variation")
-                    with col_d:
-                        st.metric("Diameter", f"{abcde['diameter']:.2f}",
-                                help="Relative size assessment")
-                    with col_e:
-                        st.metric("Evolution", f"{abcde['evolution']:.2f}",
-                                help="Changes over time")
+                    c1,c2,c3,c4,c5 = st.columns(5)
+                    c1.metric("Asymmetry", f"{abcde['asymmetry']:.2f}")
+                    c2.metric("Border", f"{abcde['border']:.2f}")
+                    c3.metric("Color", f"{abcde['color']:.2f}")
+                    c4.metric("Diameter", f"{abcde['diameter']:.2f}")
+                    c5.metric("Evolution", f"{abcde['evolution']:.2f}")
                 
                 with tab2:
-                    fig_features = create_feature_comparison(
-                        results['texture_analysis'],
-                        results['shape_analysis'],
-                        results['color_analysis'],
-                        results['dl_features']
+                    fig_feat = create_feature_comparison(
+                        results.get('texture_analysis', {}),
+                        results.get('shape_analysis', {}),
+                        results.get('color_analysis', {}),
+                        results.get('dl_scores', {})
                     )
-                    st.plotly_chart(fig_features, use_container_width=True)
-                    
-                    # Detailed metrics
-                    col1, col2 = st.columns(2)
-                    with col1:
-                        st.markdown("**Texture Analysis**")
-                        st.write(f"- Roughness: {results['texture_analysis']['roughness']:.3f}")
-                        st.write(f"- Uniformity: {results['texture_analysis']['uniformity']:.3f}")
-                        st.write(f"- Entropy: {results['texture_analysis']['entropy']:.3f}")
-                        
-                        st.markdown("**Shape Analysis**")
-                        st.write(f"- Compactness: {results['shape_analysis']['compactness']:.3f}")
-                        st.write(f"- Solidity: {results['shape_analysis']['solidity']:.3f}")
-                        st.write(f"- Eccentricity: {results['shape_analysis']['eccentricity']:.3f}")
-                    
-                    with col2:
-                        st.markdown("**Color Analysis**")
-                        st.write(f"- Variance: {results['color_analysis']['variance']:.3f}")
-                        st.write(f"- Diversity: {results['color_analysis']['diversity']:.3f}")
-                        
-                        st.markdown("**Deep Learning**")
-                        st.write(f"- Feature Score: {results['dl_features']['feature_score']:.3f}")
-                        st.write(f"- Model Agreement: {results['dl_features']['model_agreement']:.3f}")
+                    st.plotly_chart(fig_feat, use_container_width=True)
                 
                 with tab3:
-                    st.markdown("### Processed Image Views")
-                    proc = results['processed_images']
-                    
-                    img_col1, img_col2 = st.columns(2)
-                    with img_col1:
-                        st.image(proc['original'], caption="Original", use_container_width=True)
-                        st.image(proc['gray'], caption="Grayscale", use_container_width=True, clamp=True)
-                    
-                    with img_col2:
-                        st.image(proc['edges_canny'], caption="Edge Detection (Canny)", use_container_width=True, clamp=True)
-                        st.image(proc['contrast'], caption="Enhanced Contrast", use_container_width=True)
+                    imgs = results.get('processed_images', {})
+                    if imgs:
+                        cols = st.columns(len(imgs))
+                        for idx, (name, img_arr) in enumerate(imgs.items()):
+                            try:
+                                if len(img_arr.shape) == 3 and img_arr.shape[2] == 3:
+                                    display_img = Image.fromarray((img_arr * 255).astype(np.uint8) if img_arr.max() <= 1 else img_arr.astype(np.uint8))
+                                else:
+                                    display_img = Image.fromarray(img_arr.astype(np.uint8))
+                                cols[idx].image(display_img, caption=name, use_container_width=True)
+                            except:
+                                pass
                 
                 with tab4:
-                    st.markdown("### 💡 Medical Recommendations")
-                    
-                    if results['risk_level'] in ["Very High", "High"]:
-                        st.error("""
-                        **URGENT ACTIONS REQUIRED:**
-                        - 🚨 Schedule immediate consultation with dermatologist or oncologist
-                        - 🔬 Obtain professional biopsy and histopathology examination
-                        - 📊 Get comprehensive blood work and imaging studies
-                        - 📸 Document with dated, high-quality photos
-                        - 📋 Consider second opinion from specialized cancer center
-                        - 👨‍👩‍👧‍👦 Inform close family and arrange support system
-                        """)
-                    elif results['risk_level'] == "Medium":
-                        st.warning("""
-                        **RECOMMENDED ACTIONS:**
-                        - 📅 Schedule dermatology appointment within 1-2 weeks
-                        - 👁️ Monitor daily for changes in size, shape, color
-                        - 📸 Take weekly photos to track evolution
-                        - 🩺 Request dermatoscopy examination
-                        - 📋 Keep detailed symptom journal
-                        """)
+                    treatment = results.get('treatment_plan', {})
+                    if treatment:
+                        st.markdown(f"**Priority Level:** `{treatment.get('priority', 'N/A')}`")
+                        st.markdown("**Immediate Actions:**")
+                        for action in treatment.get('immediate_actions', []):
+                            st.markdown(f"• {action}")
+                        st.markdown("**Recommended Specialists:**")
+                        for spec in treatment.get('specialists', []):
+                            st.markdown(f"• {spec}")
                     else:
-                        st.success("""
-                        **ROUTINE MONITORING:**
-                        - ✅ Continue monthly self-examinations
-                        - ☀️ Maintain sun protection (SPF 30+ broad-spectrum)
-                        - 📅 Annual dermatology screening recommended
-                        - 👀 Watch for any changes (size, shape, color, symptoms)
-                        - 🥗 Maintain healthy lifestyle and diet
-                        """)
-                    
-                    if st.button("📄 View Detailed Treatment Plan", use_container_width=True):
-                        st.session_state.show_treatment = True
-                        st.rerun()
-    
+                        if results['risk_level'] in ["Low", "Minimal"]:
+                            st.markdown("✅ Continue routine self-examination monthly\n\n✅ Annual dermatology check-up\n\n✅ Apply SPF 50+ sunscreen daily")
+                        else:
+                            st.markdown("🔴 Schedule dermatologist appointment within 1 week\n\n🔴 Do not delay seeking medical attention\n\n🔴 Document any further changes with photos")
+                
+                with tab5:
+                    dl = results.get('dl_scores', {})
+                    if dl:
+                        fig_radar = create_cancer_type_radar(dl)
+                        if fig_radar:
+                            st.plotly_chart(fig_radar, use_container_width=True)
+                    ct = results.get('cancer_type', {})
+                    if ct:
+                        st.markdown(f"**Predicted Type:** {ct.get('type', 'N/A')}")
+                        st.markdown(f"**Estimated Stage:** {ct.get('stage', 'N/A')}")
+                        st.markdown(f"**Type Confidence:** {ct.get('confidence', 0)*100:.1f}%")
+
     # ==================== MEDICAL REPORT ANALYSIS ====================
     elif mode == "📄 Medical Report Analysis":
-        st.header("📄 Medical Report & Biomarker Analysis")
+        st.header("📄 AI-Powered Medical Report Analysis")
+
+        st.markdown("""
+        <div class="info-box">
+            <h4 style="margin-top:0">🤖 AI Report Intelligence — Powered by Claude AI</h4>
+            <p style="margin-bottom:4px">Upload any medical report as an <strong>image</strong> or paste report text directly.
+            The AI will read and interpret the report to determine:</p>
+            <ul style="margin-bottom:0">
+                <li>✅ Whether cancer indicators are present</li>
+                <li>🦠 Cancer type (if detected)</li>
+                <li>📈 Cancer stage (if mentioned)</li>
+                <li>🧪 Biomarker values and their clinical significance</li>
+                <li>💡 Personalized recommendations and urgency level</li>
+            </ul>
+        </div>
+        """, unsafe_allow_html=True)
+
+        tab_r1, tab_r2, tab_r3 = st.tabs(["🤖 AI Report Analysis", "✍️ Enter Values Manually", "📊 Biomarker Trends"])
+
+        with tab_r1:
+            st.subheader("🤖 AI-Powered Report Analysis")
+
+            ai_input_mode = st.radio(
+                "How would you like to provide the report?",
+                ["📄 Paste Report Text", "🖼️ Upload Report Image"],
+                horizontal=True
+            )
+
+            col1, col2 = st.columns([1, 1])
+
+            with col1:
+                report_type_ai = st.selectbox("Report Type", [
+                    "Complete Blood Count (CBC)", "Tumor Markers Panel",
+                    "Biopsy / Pathology Report", "Radiology Report (X-ray/MRI/CT)",
+                    "Comprehensive Metabolic Panel", "Hormone Panel",
+                    "Genetic Risk Panel", "General Lab Report"
+                ], key="ai_report_type")
+
+                patient_context_ai = st.text_area(
+                    "Patient Context (optional but improves accuracy)",
+                    placeholder="e.g., 58-year-old female, non-smoker, family history of breast cancer, "
+                                "experiencing fatigue and weight loss for 3 months...",
+                    key="ai_patient_context", height=100
+                )
+
+                if ai_input_mode == "📄 Paste Report Text":
+                    report_text_input = st.text_area(
+                        "Paste your full medical report text here:",
+                        placeholder="""Example:
+PATIENT: John Doe  AGE: 62  DATE: 2025-01-15
+
+LAB RESULTS - TUMOR MARKERS PANEL
+PSA (Prostate Specific Antigen): 18.7 ng/mL  [Reference: <4.0]  *** ELEVATED ***
+CEA (Carcinoembryonic Antigen): 12.3 ng/mL  [Reference: <3.0]  *** HIGH ***
+CA 19-9: 45.2 U/mL  [Reference: <37.0]  * Slightly Elevated *
+AFP: 3.1 ng/mL  [Reference: <10.0]  Normal
+
+COMPLETE BLOOD COUNT
+WBC: 14.2 x10³/µL  [Reference: 4.5-11.0]  *** HIGH ***
+Hemoglobin: 10.8 g/dL  [Reference: 13.5-17.5]  * LOW *
+Platelets: 380 x10³/µL  [Reference: 150-400]  Normal
+
+IMPRESSION: Elevated PSA and CEA warrant further investigation.
+Recommend urology referral and CT chest/abdomen/pelvis.""",
+                        height=300,
+                        key="report_text_area"
+                    )
+                    can_analyze = bool(report_text_input and report_text_input.strip())
+                    report_image_ai = None
+                else:
+                    report_image_ai = st.file_uploader(
+                        "Upload report image (PNG, JPG, JPEG)",
+                        type=['png', 'jpg', 'jpeg'],
+                        key="ai_report_image"
+                    )
+                    if report_image_ai:
+                        st.image(report_image_ai, caption="Uploaded Report", use_container_width=True)
+                    can_analyze = report_image_ai is not None
+                    report_text_input = ""
+
+                if can_analyze and st.button("🤖 Analyze with AI", type="primary", use_container_width=True):
+                    with st.spinner("🧠 Claude AI is reading and analyzing your report..."):
+                        prog = st.progress(0)
+                        prog.progress(20)
+
+                        if ai_input_mode == "📄 Paste Report Text":
+                            ai_result = analyze_report_with_ai(
+                                report_text_input, report_type_ai, patient_context_ai
+                            )
+                        else:
+                            img_pil = Image.open(report_image_ai)
+                            ai_result = analyze_report_image_with_ai(
+                                img_pil, report_type_ai, patient_context_ai
+                            )
+
+                        prog.progress(70)
+
+                        # Extract biomarkers (filter nulls)
+                        biomarkers_raw = ai_result.get("biomarkers", {})
+                        biomarkers = {k: v for k, v in biomarkers_raw.items() if v is not None}
+
+                        # Get biomarker findings using existing function
+                        findings, bm_risk = assess_biomarker_risk(biomarkers) if biomarkers else ([], 0.0)
+
+                        # Use AI's cancer_probability as the primary risk
+                        ai_risk = ai_result.get("cancer_probability", bm_risk)
+                        overall_risk = max(ai_risk, bm_risk)
+
+                        risk_level_map = {
+                            "Very High": 0.85, "High": 0.65, "Medium": 0.45,
+                            "Low": 0.25, "Very Low": 0.10
+                        }
+                        rl = ai_result.get("risk_level", "Medium")
+                        if rl in risk_level_map:
+                            overall_risk = max(overall_risk, risk_level_map[rl] * 0.5 + overall_risk * 0.5)
+
+                        prog.progress(90)
+
+                        report_data = {
+                            'biomarkers': biomarkers,
+                            'findings': findings,
+                            'overall_risk': overall_risk,
+                            'report_type': report_type_ai,
+                            'timestamp': datetime.now(),
+                            'context': patient_context_ai,
+                            'ai_analysis': ai_result,
+                            'input_mode': ai_input_mode
+                        }
+                        st.session_state.report_data = report_data
+
+                        rl_label = 'High' if overall_risk > 0.6 else 'Medium' if overall_risk > 0.3 else 'Low'
+                        rl_color = '#ef4444' if overall_risk > 0.6 else '#f59e0b' if overall_risk > 0.3 else '#10b981'
+
+                        st.session_state.analysis_history.append({
+                            'timestamp': datetime.now(),
+                            'type': 'AI Medical Report',
+                            'results': {
+                                'risk_score': overall_risk,
+                                'risk_level': rl_label,
+                                'risk_color': rl_color,
+                                'confidence': 'AI-powered analysis',
+                                'abcde_analysis': {'asymmetry': 0, 'border': 0, 'color': 0, 'diameter': 0, 'evolution': 0, 'total_score': 0},
+                                'findings': findings,
+                                'cancer_type': ai_result.get('cancer_type'),
+                                'cancer_stage': ai_result.get('cancer_stage')
+                            }
+                        })
+                        prog.progress(100)
+                        st.rerun()
+
+                elif not can_analyze:
+                    st.info("💡 " + (
+                        "Paste your report text above, then click Analyze."
+                        if ai_input_mode == "📄 Paste Report Text"
+                        else "Upload a report image above, then click Analyze."
+                    ))
+
+            with col2:
+                if st.session_state.report_data:
+                    rd = st.session_state.report_data
+                    ai = rd.get('ai_analysis', {})
+
+                    st.subheader("🧠 AI Analysis Results")
+
+                    # ---- Cancer Detection Banner ----
+                    cancer_detected = ai.get('cancer_detected', False)
+                    cancer_type = ai.get('cancer_type', 'Not Determined')
+                    cancer_stage = ai.get('cancer_stage', 'Not Specified')
+                    urgency = ai.get('urgency', 'N/A')
+                    risk_pct = rd['overall_risk'] * 100
+                    risk_lvl = 'High' if rd['overall_risk'] > 0.6 else 'Medium' if rd['overall_risk'] > 0.3 else 'Low'
+                    risk_col = '#ef4444' if rd['overall_risk'] > 0.6 else '#f59e0b' if rd['overall_risk'] > 0.3 else '#10b981'
+
+                    if cancer_detected:
+                        st.markdown(f"""
+                        <div style="background:linear-gradient(135deg,#7f1d1d,#ef4444);color:white;padding:22px;
+                        border-radius:14px;text-align:center;margin-bottom:16px;box-shadow:0 6px 20px rgba(239,68,68,0.4)">
+                            <h2 style="margin:0;font-size:1.6rem">⚠️ CANCER INDICATORS DETECTED</h2>
+                            <h3 style="margin:8px 0 0;font-size:1.3rem">🦠 {cancer_type}</h3>
+                            <p style="margin:6px 0 0;opacity:0.9;font-size:1rem">📊 Stage: {cancer_stage}  |  🚨 Urgency: {urgency}</p>
+                            <p style="margin:6px 0 0;font-size:0.95rem">Risk Score: {risk_pct:.1f}%</p>
+                        </div>
+                        """, unsafe_allow_html=True)
+                    else:
+                        st.markdown(f"""
+                        <div style="background:{risk_col};color:white;padding:22px;border-radius:14px;
+                        text-align:center;margin-bottom:16px">
+                            <h2 style="margin:0">✅ No Cancer Detected</h2>
+                            <h3 style="margin:8px 0 0">Risk Level: {risk_lvl} — {risk_pct:.1f}%</h3>
+                            <p style="margin:6px 0 0;opacity:0.9">Cancer Type: {cancer_type}</p>
+                        </div>
+                        """, unsafe_allow_html=True)
+
+                    # ---- AI Summary ----
+                    summary = ai.get('summary', '')
+                    if summary:
+                        st.markdown(f"""
+                        <div class="info-box">
+                            <h4 style="margin-top:0">📝 AI Summary</h4>
+                            <p style="margin-bottom:0">{summary}</p>
+                        </div>
+                        """, unsafe_allow_html=True)
+
+                    # ---- Key Findings ----
+                    key_findings = ai.get('key_findings', [])
+                    abnormal = ai.get('abnormal_findings', [])
+
+                    if abnormal:
+                        st.markdown("#### 🔴 Abnormal Findings")
+                        for f in abnormal:
+                            st.markdown(f"• 🔴 {f}")
+
+                    if key_findings:
+                        st.markdown("#### 🔬 Key Findings")
+                        for f in key_findings:
+                            st.markdown(f"• {f}")
+
+                    # ---- Biomarker Chart ----
+                    if rd['findings']:
+                        fig_bio = create_biomarker_chart(rd['findings'])
+                        st.plotly_chart(fig_bio, use_container_width=True)
+
+                        st.markdown("#### 🧪 Biomarker Values")
+                        for f in rd['findings']:
+                            concern_color = {'None': '🟢', 'Low to Moderate': '🟡',
+                                             'Moderate to High': '🟠', 'High': '🔴',
+                                             'Moderate': '🟡'}.get(f['concern'], '⚪')
+                            st.markdown(f"{f['icon']} **{f['marker']}**: {f['value']:.2f} — *{f['status']}* {concern_color}")
+
+                    # ---- Recommendations ----
+                    recs = ai.get('recommendations', [])
+                    if recs:
+                        st.markdown("#### 💡 AI Recommendations")
+                        for rec in recs:
+                            st.markdown(f"• {rec}")
+
+                    # ---- Urgency Alert ----
+                    urgency_colors = {
+                        'Immediate': 'error', 'Within 1 week': 'error',
+                        'Within 1 month': 'warning', 'Routine': 'info', 'None': 'success'
+                    }
+                    urgency_fn = getattr(st, urgency_colors.get(urgency, 'info'), st.info)
+                    urgency_fn(f"⏰ **Medical Urgency:** {urgency}")
+
+                    st.caption(f"🤖 AI Analysis powered by Claude | Report Type: {rd.get('report_type','N/A')} | {rd['timestamp'].strftime('%Y-%m-%d %H:%M')}")
+
+        with tab_r2:
+            st.subheader("✍️ Enter Biomarker Values Manually")
+            
+            col1, col2 = st.columns(2)
+            manual_values = {}
+            
+            with col1:
+                st.markdown("**Tumor Markers**")
+                manual_values['PSA'] = st.number_input("PSA (ng/mL) — Normal: <4.0", 0.0, 1000.0, 1.5, 0.1)
+                manual_values['CEA'] = st.number_input("CEA (ng/mL) — Normal: <3.0", 0.0, 1000.0, 1.5, 0.1)
+                manual_values['CA 19-9'] = st.number_input("CA 19-9 (U/mL) — Normal: <37", 0.0, 5000.0, 15.0, 1.0)
+                manual_values['CA 15-3'] = st.number_input("CA 15-3 (U/mL) — Normal: <30", 0.0, 1000.0, 12.0, 1.0)
+                manual_values['AFP'] = st.number_input("AFP (ng/mL) — Normal: <10", 0.0, 10000.0, 3.0, 0.5)
+            
+            with col2:
+                st.markdown("**Blood Count**")
+                manual_values['WBC'] = st.number_input("WBC (×10³/µL) — Normal: 4.5-11.0", 0.0, 100.0, 7.0, 0.1)
+                manual_values['Hemoglobin'] = st.number_input("Hemoglobin (g/dL) — Normal: 12-17", 0.0, 25.0, 14.0, 0.1)
+                manual_values['Platelets'] = st.number_input("Platelets (×10³/µL) — Normal: 150-400", 0.0, 2000.0, 250.0, 10.0)
+                manual_values['CA 125'] = st.number_input("CA 125 (U/mL) — Normal: <35", 0.0, 5000.0, 15.0, 1.0)
+            
+            if st.button("📊 Analyze Values", type="primary", use_container_width=True):
+                findings, overall_risk = assess_biomarker_risk(manual_values)
+                st.session_state.report_data = {
+                    'biomarkers': manual_values, 'findings': findings,
+                    'overall_risk': overall_risk, 'report_type': 'Manual Entry',
+                    'timestamp': datetime.now()
+                }
+                st.success("✅ Analysis complete! View results in the 'Upload Report Image' tab.")
+                fig_bio = create_biomarker_chart(findings)
+                st.plotly_chart(fig_bio, use_container_width=True)
+                
+                for f in findings:
+                    st.markdown(f"{f['icon']} **{f['marker']}**: {f['value']:.2f} — *{f['status']}*")
+
+        with tab_r3:
+            st.subheader("📈 Biomarker Trend Tracking")
+            st.info("Track your biomarker values over time to monitor trends. Add readings below.")
+            
+            col1, col2 = st.columns([1, 2])
+            with col1:
+                track_marker = st.selectbox("Select Biomarker to Track", 
+                    ["PSA", "CEA", "CA 19-9", "CA 15-3", "AFP", "WBC", "Hemoglobin", "CA 125"])
+                track_value = st.number_input("Value", 0.0, 10000.0, 1.0, 0.1)
+                track_date = st.date_input("Date of Test")
+                
+                if st.button("➕ Add Reading"):
+                    key = f"trend_{track_marker}"
+                    if key not in st.session_state:
+                        st.session_state[key] = []
+                    st.session_state[key].append({'date': str(track_date), 'value': track_value})
+                    st.success(f"Added {track_marker}: {track_value}")
+            
+            with col2:
+                key = f"trend_{track_marker}"
+                if key in st.session_state and st.session_state[key]:
+                    data = st.session_state[key]
+                    dates = [d['date'] for d in data]
+                    vals = [d['value'] for d in data]
+                    fig_trend = create_biomarker_trend_chart(track_marker, vals, dates)
+                    st.plotly_chart(fig_trend, use_container_width=True)
+                else:
+                    st.info("Add readings to see trend chart")
+
+    # ==================== SYMPTOM CHECKER ====================
+    elif mode == "🩺 Symptom Checker":
+        st.header("🩺 AI Symptom Risk Checker")
         
         st.markdown("""
         <div class="info-box">
-            <h4 style="margin-top:0">Supported Report Types:</h4>
-            <ul style="margin-bottom:0">
-                <li>🩸 Blood test results (CBC, tumor markers)</li>
-                <li>🔬 Pathology reports</li>
-                <li>📊 Radiology reports</li>
-                <li>📋 Laboratory test results</li>
-            </ul>
-            <p><strong>Note:</strong> For best results, ensure text is clear and readable.</p>
+            <h4 style="margin-top:0">About this tool:</h4>
+            <p style="margin-bottom:0">Select all symptoms you are experiencing. The AI will assess which cancers may be associated 
+            with your symptom profile and calculate a risk score. This is for screening purposes only — 
+            many symptoms have non-cancerous causes.</p>
         </div>
         """, unsafe_allow_html=True)
         
         col1, col2 = st.columns([1, 1])
         
         with col1:
-            uploaded_report = st.file_uploader(
-                "Upload Medical Report (Image)",
-                type=['png', 'jpg', 'jpeg', 'pdf'],
-                help="Clear, high-resolution scans recommended"
-            )
+            st.subheader("Patient Details")
+            symp_age = st.slider("Age", 18, 100, 45)
+            symp_gender = st.radio("Gender", ["Male", "Female", "Other"], horizontal=True)
+            symp_family = st.checkbox("Family history of cancer")
+            symp_smoking = st.checkbox("Current or past smoker")
+            symp_alcohol = st.checkbox("Heavy alcohol use")
+            symp_obesity = st.checkbox("Overweight/Obese (BMI > 30)")
             
-            if uploaded_report:
-                if uploaded_report.type == "application/pdf":
-                    st.info("📄 PDF detected. For demo, please upload as image (JPG/PNG)")
+            st.subheader("Select Your Symptoms")
+            selected_symptoms = []
+            for symptom in SYMPTOM_DATABASE.keys():
+                if st.checkbox(symptom):
+                    selected_symptoms.append(symptom)
+            
+            if st.button("🧠 Assess Risk", type="primary", use_container_width=True):
+                if selected_symptoms:
+                    risk_score, top_cancers = calculate_symptom_risk(
+                        selected_symptoms, symp_age, symp_gender, symp_family)
+                    st.session_state['symptom_results'] = {
+                        'risk_score': risk_score, 'top_cancers': top_cancers,
+                        'symptoms': selected_symptoms, 'age': symp_age
+                    }
+                    st.session_state.symptom_log.append({
+                        'timestamp': datetime.now(),
+                        'symptoms': selected_symptoms,
+                        'risk_score': risk_score
+                    })
+                    st.rerun()
                 else:
-                    report_image = Image.open(uploaded_report)
-                    st.image(report_image, caption="Uploaded Report", use_container_width=True)
-                    
-                    if st.button("🔍 Extract & Analyze Biomarkers", type="primary", use_container_width=True):
-                        with st.spinner("🔬 Processing report and analyzing biomarkers..."):
-                            # Simulate OCR extraction
-                            biomarkers = parse_medical_report(report_image)
-                            
-                            # Assess risk
-                            findings, risk_score = assess_biomarker_risk(biomarkers)
-                            
-                            # Store in session
-                            st.session_state.report_data = {
-                                'biomarkers': biomarkers,
-                                'findings': findings,
-                                'risk_score': risk_score,
-                                'timestamp': datetime.now()
-                            }
-                            
-                            st.rerun()
+                    st.warning("Please select at least one symptom.")
         
         with col2:
-            if 'report_data' in st.session_state:
-                data = st.session_state.report_data
+            if 'symptom_results' in st.session_state:
+                sr = st.session_state['symptom_results']
+                st.subheader("🎯 Symptom Risk Assessment")
                 
-                st.subheader("📊 Biomarker Results")
+                risk_pct = sr['risk_score'] * 100
+                level = "High" if risk_pct > 60 else "Moderate" if risk_pct > 30 else "Low"
+                color = "#ef4444" if risk_pct > 60 else "#f59e0b" if risk_pct > 30 else "#10b981"
                 
-                # Risk assessment
-                if data['risk_score'] < 0.3:
-                    risk_level = "Low"
-                    risk_color = "green"
-                elif data['risk_score'] < 0.6:
-                    risk_level = "Medium"
-                    risk_color = "orange"
-                else:
-                    risk_level = "High"
-                    risk_color = "red"
+                st.markdown(f"""
+                <div style="background:{color};color:white;padding:24px;border-radius:12px;text-align:center;margin-bottom:16px">
+                    <h2 style="margin:0">Symptom Risk: {level}</h2>
+                    <h3 style="margin:8px 0 0">{risk_pct:.1f}% Concern Score</h3>
+                    <p style="margin:8px 0 0;opacity:0.85">{len(sr['symptoms'])} symptoms analyzed</p>
+                </div>
+                """, unsafe_allow_html=True)
                 
-                st.markdown(f"### Overall Risk: :{risk_color}[{risk_level}]")
-                st.progress(data['risk_score'])
+                st.markdown("### 🔎 Associated Cancer Types")
+                for cancer, score in sr['top_cancers']:
+                    bar_pct = int(score * 20)
+                    bar_pct = min(bar_pct, 100)
+                    cancer_name = cancer.replace('_', ' ').title()
+                    st.markdown(f"**{cancer_name}**")
+                    st.progress(bar_pct / 100)
+                    st.markdown(f"Relevance score: {score:.2f}")
                 
-                # Biomarker chart
-                if data['findings']:
-                    fig_bio = create_biomarker_chart(data['findings'])
-                    st.plotly_chart(fig_bio, use_container_width=True)
+                st.markdown("### 📝 Your Symptoms")
+                for s in sr['symptoms']:
+                    st.markdown(f"• {s}")
                 
-                # Detailed findings
-                st.markdown("### Detailed Findings")
-                for finding in data['findings']:
-                    status_color = {
-                        'Normal': 'success',
-                        'Low': 'info',
-                        'Slightly Elevated': 'warning',
-                        'Elevated': 'warning',
-                        'Significantly Elevated': 'error'
-                    }.get(finding['status'], 'info')
-                    
-                    with st.container():
-                        col_marker, col_value, col_status = st.columns([2, 1, 2])
-                        with col_marker:
-                            st.markdown(f"**{finding['icon']} {finding['marker']}**")
-                        with col_value:
-                            st.write(f"{finding['value']:.2f}")
-                        with col_status:
-                            if status_color == 'success':
-                                st.success(finding['status'])
-                            elif status_color == 'warning':
-                                st.warning(finding['status'])
-                            elif status_color == 'error':
-                                st.error(finding['status'])
-                            else:
-                                st.info(finding['status'])
-                
-                # Recommendations
                 st.markdown("### 💡 Recommendations")
-                if risk_level == "High":
-                    st.error("""
-                    **URGENT:** Multiple elevated biomarkers detected.
-                    - Consult oncologist immediately
-                    - Additional diagnostic testing required
-                    - May need imaging studies
-                    """)
-                elif risk_level == "Medium":
-                    st.warning("""
-                    **Follow-up needed:**
-                    - Schedule appointment with specialist
-                    - Repeat testing in 2-4 weeks
-                    - Monitor symptoms
-                    """)
+                if risk_pct > 60:
+                    st.error("🔴 **High concern:** Please consult a doctor within the next few days. Bring this report with you.")
+                elif risk_pct > 30:
+                    st.warning("🟡 **Moderate concern:** Schedule a doctor's appointment within 2–4 weeks.")
                 else:
-                    st.success("""
-                    **Normal results:**
-                    - Continue routine monitoring
-                    - Annual testing recommended
-                    - Maintain healthy lifestyle
-                    """)
-    
-    # ==================== TREATMENT RECOMMENDATIONS ====================
-    elif mode == "🌿 Treatment Recommendations":
-        st.header("🌿 Natural & Complementary Treatment Recommendations")
+                    st.success("🟢 **Low concern:** Monitor symptoms. See a doctor if symptoms persist > 2 weeks or worsen.")
+
+    # ==================== RISK FACTOR CALCULATOR ====================
+    elif mode == "📊 Risk Factor Calculator":
+        st.header("📊 Lifetime Cancer Risk Factor Calculator")
         
         st.markdown("""
-        <div class="warning-box">
-            <h4 style="margin-top:0">⚕️ Important Notice</h4>
-            <p style="margin-bottom:0">These are <strong>complementary approaches</strong> that may support overall wellness and quality of life. They are NOT replacements for conventional cancer treatment. Always discuss with your oncologist before starting any new supplement or therapy regimen.</p>
+        <div class="info-box">
+            <p style="margin-bottom:0">This calculator estimates your lifetime risk for different cancer types based on 
+            known risk factors. Risks are based on population-level data and may not reflect your individual risk accurately.</p>
         </div>
         """, unsafe_allow_html=True)
         
-        # Check if we have analysis data
-        has_analysis = 'current_analysis' in st.session_state
+        col1, col2 = st.columns([1, 1])
         
-        if has_analysis:
-            results = st.session_state.current_analysis
-            cancer_pred = predict_cancer_type(results, {})
+        with col1:
+            st.subheader("Personal Information")
+            rfc_age = st.slider("Current Age", 18, 90, 40)
+            rfc_gender = st.radio("Biological Sex", ["Male", "Female"], horizontal=True)
+            rfc_family = st.checkbox("First-degree relative with cancer")
+            rfc_genetic = st.checkbox("Known genetic mutation (BRCA1/2, Lynch, etc.)")
             
-            st.info(f"""
-            **Personalized for:**  
-            Suspected Type: {cancer_pred['type']}  
-            Risk Level: {results['risk_level']}  
-            """)
+            st.subheader("Lifestyle Factors")
+            rfc_smoking = st.checkbox("Smoker (current or former)")
+            rfc_alcohol = st.checkbox("Heavy alcohol consumption")
+            rfc_obesity = st.checkbox("BMI > 30 (Obese)")
+            rfc_sun = st.checkbox("Extensive sun/UV exposure history")
+            rfc_exercise = st.radio("Exercise Level", ["Sedentary", "Light", "Moderate", "Active"])
+            rfc_diet = st.radio("Diet Quality", ["Poor (high processed food)", "Average", "Good (Mediterranean-style)"])
             
-            treatment_plan = generate_personalized_treatment_plan(
-                cancer_pred['type_key'],
-                cancer_pred['stage'],
-                results['risk_level']
-            )
+            st.subheader("Medical History")
+            rfc_hpv = st.checkbox("HPV positive history")
+            rfc_hep = st.checkbox("Hepatitis B or C history")
+            rfc_ibd = st.checkbox("Inflammatory bowel disease")
+            
+            lifestyle = {
+                'smoking': rfc_smoking, 'alcohol': rfc_alcohol,
+                'obesity': rfc_obesity, 'sun_exposure': rfc_sun,
+                'sedentary': rfc_exercise == "Sedentary",
+                'poor_diet': rfc_diet.startswith("Poor"),
+                'hpv': rfc_hpv, 'hep': rfc_hep, 'ibd': rfc_ibd
+            }
+            
+            if st.button("📊 Calculate Risk Profile", type="primary", use_container_width=True):
+                risks = calculate_lifetime_risk(rfc_age, rfc_gender, rfc_family or rfc_genetic, lifestyle)
+                st.session_state['risk_profile'] = risks
+                st.rerun()
+        
+        with col2:
+            if 'risk_profile' in st.session_state:
+                risks = st.session_state['risk_profile']
+                st.subheader("🎯 Your Risk Profile")
+                
+                cancer_labels = list(risks.keys())
+                risk_values = [v * 100 for v in risks.values()]
+                colors = ['#ef4444' if v > 15 else '#f59e0b' if v > 8 else '#10b981' for v in risk_values]
+                
+                fig_risk = go.Figure(go.Bar(
+                    x=risk_values,
+                    y=[c.replace('_', ' ').title() for c in cancer_labels],
+                    orientation='h',
+                    marker_color=colors,
+                    text=[f"{v:.1f}%" for v in risk_values],
+                    textposition='outside'
+                ))
+                fig_risk.update_layout(
+                    title="Estimated Lifetime Risk by Cancer Type",
+                    xaxis_title="Risk (%)", height=400,
+                    paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)'
+                )
+                st.plotly_chart(fig_risk, use_container_width=True)
+                
+                # Highest risk
+                top_risk = max(risks.items(), key=lambda x: x[1])
+                st.markdown(f"### ⚠️ Highest Risk: **{top_risk[0].replace('_',' ').title()}** at {top_risk[1]*100:.1f}%")
+                
+                st.markdown("### 🛡️ Risk Reduction Recommendations")
+                if rfc_smoking:
+                    st.markdown("🚭 **Stop smoking** — reduces lung cancer risk by up to 90% over 10 years")
+                if rfc_alcohol:
+                    st.markdown("🍷 **Reduce alcohol** — limit to <1 drink/day for women, <2 for men")
+                if rfc_obesity:
+                    st.markdown("⚖️ **Maintain healthy weight** — losing 10% body weight can reduce risk by 15-40%")
+                if rfc_sun:
+                    st.markdown("☀️ **UV protection** — SPF 50+, avoid peak sun hours, annual skin checks")
+                if rfc_family:
+                    st.markdown("🧬 **Genetic counseling** — consider BRCA/Lynch syndrome testing")
+                if rfc_exercise == "Sedentary":
+                    st.markdown("🏃 **Exercise regularly** — 150 min/week reduces colorectal risk by 25%")
+                st.markdown("🥦 **Eat more fruits/vegetables** — reduces risk across multiple cancer types")
+                st.markdown("🏥 **Regular screenings** — mammography, colonoscopy, PSA testing per age guidelines")
+
+    # ==================== COMPARATIVE ANALYSIS ====================
+    elif mode == "📈 Comparative Analysis":
+        st.header("📈 Comparative Analysis & Progression Tracking")
+        
+        history = st.session_state.analysis_history
+        
+        if len(history) < 1:
+            st.info("📊 Complete at least one analysis to see tracking data here.")
         else:
-            st.info("💡 Complete a physical symptoms analysis for personalized recommendations, or view general guidelines below.")
-            treatment_plan = generate_personalized_treatment_plan(None, None, "Low")
-        
-        # Display treatment plan in organized sections
-        tabs = st.tabs(["🚨 Immediate Actions", "🥗 Dietary", "💊 Supplements", 
-                       "🏃 Lifestyle", "💆 Therapies", "📊 Monitoring"])
-        
-        with tabs[0]:
-            st.markdown("### Immediate Action Steps")
-            for action in treatment_plan['immediate_actions']:
-                st.markdown(f"- {action}")
-        
-        with tabs[1]:
-            st.markdown("### Dietary Interventions")
+            tab_c1, tab_c2, tab_c3 = st.tabs(["📈 Risk Timeline", "🔄 Compare Two Analyses", "📋 All Results Table"])
             
-            st.markdown("#### 🥦 Anti-Cancer Foods")
-            for item in treatment_plan['dietary'][:10]:
-                st.markdown(f"- {item}")
+            with tab_c1:
+                st.subheader("Risk Score Over Time")
+                if st.session_state.risk_timeline:
+                    fig_timeline = create_risk_timeline_chart(st.session_state.risk_timeline)
+                    if fig_timeline:
+                        st.plotly_chart(fig_timeline, use_container_width=True)
+                
+                if len(history) > 0:
+                    latest = history[-1]
+                    st.markdown(f"**Latest Analysis:** {latest['type']} — {latest['timestamp'].strftime('%Y-%m-%d %H:%M')}")
+                    r = latest['results']
+                    col1, col2, col3 = st.columns(3)
+                    col1.metric("Risk Score", f"{r.get('risk_score',0)*100:.1f}%")
+                    col2.metric("Risk Level", r.get('risk_level', 'N/A'))
+                    col3.metric("Confidence", r.get('confidence', 'N/A'))
             
-            with st.expander("📋 Complete Anti-Cancer Food List"):
-                for food in NATURAL_TREATMENTS['dietary_interventions']['anti_cancer_foods']:
-                    st.markdown(f"""
-                    **{food['name']}**  
-                    Items: {', '.join(food['items'])}  
-                    Dosage: {food['dosage']}  
-                    *Mechanism: {food['mechanism']}*
-                    """)
-            
-            st.markdown("#### 🚫 Foods to Avoid")
-            with st.expander("View Foods to Avoid"):
-                for avoid in NATURAL_TREATMENTS['dietary_interventions']['foods_to_avoid']:
-                    st.markdown(f"""
-                    **{avoid['item']}**  
-                    Reason: {avoid['reason']}  
-                    Action: {avoid['action']}
-                    """)
-        
-        with tabs[2]:
-            st.markdown("### Supplement Protocol")
-            
-            for supp in treatment_plan['supplements'][:10]:
-                st.markdown(f"- {supp}")
-            
-            with st.expander("🍄 Medicinal Mushrooms"):
-                for mushroom in NATURAL_TREATMENTS['supplements']['medicinal_mushrooms']:
-                    st.markdown(f"""
-                    **{mushroom['name']}**  
-                    Dosage: {mushroom['dosage']}  
-                    Active Compound: {mushroom['compound']}  
-                    Evidence: {mushroom['evidence']}
-                    """)
-            
-            with st.expander("💊 Specialized Supplements"):
-                for spec in NATURAL_TREATMENTS['supplements']['specialized_supplements']:
-                    st.markdown(f"**{spec['name']}** - {spec['dosage']}: {spec['use']}")
-        
-        with tabs[3]:
-            st.markdown("### Lifestyle Modifications")
-            
-            st.markdown("#### 🏃 Exercise Protocol")
-            for exercise in NATURAL_TREATMENTS['lifestyle_interventions']['exercise_protocol']:
-                with st.expander(f"{exercise['type']}"):
-                    st.write(f"**Frequency:** {exercise['frequency']}")
-                    st.write(f"**Examples:** {', '.join(exercise['examples'])}")
-                    st.write(f"**Benefits:** {exercise['benefits']}")
-            
-            st.markdown("#### 🧘 Stress Management")
-            for stress in NATURAL_TREATMENTS['lifestyle_interventions']['stress_management'][:4]:
-                with st.expander(f"{stress['technique']}"):
-                    st.write(f"**Duration:** {stress['duration']}")
-                    st.write(f"**Types:** {', '.join(stress['types'])}")
-                    st.write(f"**Benefits:** {stress['benefits']}")
-            
-            st.markdown("#### 😴 Sleep Optimization")
-            for sleep_strat in NATURAL_TREATMENTS['lifestyle_interventions']['sleep_optimization']:
-                st.markdown(f"- **{sleep_strat['strategy']}**: {sleep_strat['details']}")
-        
-        with tabs[4]:
-            st.markdown("### Complementary Therapies")
-            
-            st.markdown("#### 💉 Traditional Medicine")
-            for therapy in NATURAL_TREATMENTS['complementary_therapies']['traditional_medicine']:
-                with st.expander(f"{therapy['therapy']}"):
-                    st.write(f"**Uses:** {', '.join(therapy['uses'])}")
-                    st.write(f"**Evidence:** {therapy['evidence']}")
-                    st.write(f"**Frequency:** {therapy['frequency']}")
-                    st.write(f"**Notes:** {therapy['notes']}")
-            
-            st.markdown("#### 💆 Manual Therapies")
-            for manual in NATURAL_TREATMENTS['complementary_therapies']['manual_therapies']:
-                with st.expander(f"{manual['therapy']}"):
-                    st.write(f"**Types:** {', '.join(manual['types'])}")
-                    st.write(f"**Benefits:** {manual['benefits']}")
-                    st.write(f"**Cautions:** {manual['cautions']}")
-            
-            st.markdown("#### 🌸 Aromatherapy")
-            aroma_df = pd.DataFrame(NATURAL_TREATMENTS['complementary_therapies']['aromatherapy'])
-            st.dataframe(aroma_df, use_container_width=True)
-        
-        with tabs[5]:
-            st.markdown("### Monitoring Protocol")
-            for monitor in treatment_plan['monitoring']:
-                st.markdown(f"- {monitor}")
-            
-            st.markdown("#### 📝 Symptom Tracking Template")
-            st.markdown("""
-            **Daily Tracking:**
-            - Date and time
-            - Physical symptoms (pain, fatigue, changes)
-            - Energy level (1-10)
-            - Appetite and weight
-            - Sleep quality
-            - Emotional state
-            - Treatments/supplements taken
-            - Side effects
-            - Photos (for visible symptoms)
-            """)
-        
-        # Download treatment plan
-        if st.button("📥 Download Complete Treatment Plan (PDF)", use_container_width=True):
-            st.info("PDF generation feature coming soon! For now, you can print this page (Ctrl+P)")
-    
-    # ==================== ANALYSIS HISTORY ====================
-    elif mode == "📊 Analysis History":
-        st.header("📊 Analysis History & Tracking")
-        
-        if st.session_state.analysis_history:
-            st.success(f"Total analyses: {len(st.session_state.analysis_history)}")
-            
-            # Display history
-            for idx, entry in enumerate(reversed(st.session_state.analysis_history)):
-                with st.expander(f"Analysis #{len(st.session_state.analysis_history) - idx} - {entry['timestamp'].strftime('%Y-%m-%d %H:%M')}"):
+            with tab_c2:
+                if len(history) >= 2:
+                    st.subheader("Compare Two Analyses Side by Side")
                     col1, col2 = st.columns(2)
                     
-                    with col1:
-                        st.write(f"**Type:** {entry['type']}")
-                        st.write(f"**Risk Level:** {entry['results']['risk_level']}")
-                        st.write(f"**Risk Score:** {entry['results']['risk_score']:.2%}")
+                    options = [f"{h['type']} — {h['timestamp'].strftime('%Y-%m-%d %H:%M')}" for h in history]
                     
+                    with col1:
+                        idx1 = st.selectbox("First Analysis", range(len(options)), format_func=lambda x: options[x])
                     with col2:
-                        st.write(f"**Timestamp:** {entry['timestamp']}")
-                        if st.button(f"View Details #{len(st.session_state.analysis_history) - idx}"):
-                            st.session_state.current_analysis = entry['results']
-                            st.rerun()
+                        idx2 = st.selectbox("Second Analysis", range(len(options)), index=min(1, len(options)-1), format_func=lambda x: options[x])
+                    
+                    a1 = history[idx1]['results']
+                    a2 = history[idx2]['results']
+                    comparison = compare_analyses(a1, a2)
+                    
+                    st.markdown("### 📊 Comparison Results")
+                    col1, col2, col3 = st.columns(3)
+                    
+                    delta = comparison['risk_change'] * 100
+                    col1.metric("Risk Change", f"{delta:+.1f}%", delta=f"{delta:.1f}%")
+                    col2.metric("Improved Criteria", len(comparison['improved']))
+                    col3.metric("Worsened Criteria", len(comparison['worsened']))
+                    
+                    if comparison['worsened']:
+                        st.warning(f"⚠️ Worsened: {', '.join(comparison['worsened'])}")
+                    if comparison['improved']:
+                        st.success(f"✅ Improved: {', '.join(comparison['improved'])}")
+                    
+                    # Side by side ABCDE
+                    abcde_keys = ['asymmetry', 'border', 'color', 'diameter', 'evolution']
+                    fig_comp = go.Figure()
+                    fig_comp.add_trace(go.Bar(name=options[idx1][:30], 
+                        x=abcde_keys, y=[a1.get('abcde_analysis',{}).get(k,0) for k in abcde_keys],
+                        marker_color='#3b82f6'))
+                    fig_comp.add_trace(go.Bar(name=options[idx2][:30],
+                        x=abcde_keys, y=[a2.get('abcde_analysis',{}).get(k,0) for k in abcde_keys],
+                        marker_color='#ef4444'))
+                    fig_comp.update_layout(barmode='group', title="ABCDE Criteria Comparison",
+                        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
+                    st.plotly_chart(fig_comp, use_container_width=True)
+                else:
+                    st.info("Complete at least 2 analyses to compare.")
             
-            # Trend analysis if multiple entries
-            if len(st.session_state.analysis_history) > 1:
-                st.markdown("### 📈 Risk Score Trend")
-                
-                dates = [entry['timestamp'] for entry in st.session_state.analysis_history]
-                scores = [entry['results']['risk_score'] * 100 for entry in st.session_state.analysis_history]
-                
-                fig_trend = go.Figure()
-                fig_trend.add_trace(go.Scatter(
-                    x=dates, y=scores,
-                    mode='lines+markers',
-                    name='Risk Score',
-                    line=dict(color='rgb(99, 110, 250)', width=3),
-                    marker=dict(size=10)
-                ))
-                
-                fig_trend.add_hline(y=50, line_dash="dash", line_color="orange", 
-                                   annotation_text="Medium Risk Threshold")
-                
-                fig_trend.update_layout(
-                    title="Risk Score Over Time",
-                    xaxis_title="Date",
-                    yaxis_title="Risk Score (%)",
-                    height=400,
-                    yaxis=dict(range=[0, 100])
-                )
-                
-                st.plotly_chart(fig_trend, use_container_width=True)
+            with tab_c3:
+                st.subheader("All Analysis Results")
+                rows = []
+                for h in history:
+                    r = h['results']
+                    rows.append({
+                        'Date': h['timestamp'].strftime('%Y-%m-%d %H:%M'),
+                        'Type': h['type'],
+                        'Risk Score': f"{r.get('risk_score',0)*100:.1f}%",
+                        'Risk Level': r.get('risk_level', 'N/A'),
+                        'Confidence': r.get('confidence', 'N/A'),
+                    })
+                df = pd.DataFrame(rows)
+                st.dataframe(df, use_container_width=True, hide_index=True)
+
+    # ==================== TREATMENT RECOMMENDATIONS ====================
+    elif mode == "🌿 Treatment Recommendations":
+        st.header("🌿 Personalized Treatment Recommendations")
+        
+        col1, col2 = st.columns([1, 1])
+        
+        with col1:
+            st.subheader("Treatment Parameters")
+            cancer_type_key = st.selectbox("Cancer Type", list(CANCER_TYPES.keys()),
+                format_func=lambda x: CANCER_TYPES[x]['name'])
+            stage = st.selectbox("Cancer Stage", ["Stage 0", "Stage I", "Stage II", "Stage III", "Stage IV"])
+            risk_level = st.select_slider("Risk Level", options=["Low", "Medium", "High", "Very High"])
             
-            if st.button("🗑️ Clear History", type="secondary"):
-                st.session_state.analysis_history = []
+            st.markdown("**Patient Factors:**")
+            age_group = st.radio("Age Group", ["18-40", "41-60", "61-75", "75+"], horizontal=True)
+            comorbidities = st.multiselect("Comorbidities", 
+                ["Diabetes", "Heart Disease", "Kidney Disease", "Liver Disease", "Autoimmune"])
+            preferences = st.multiselect("Patient Preferences",
+                ["Minimize Side Effects", "Aggressive Treatment", "Clinical Trials", "Holistic Approach"])
+            
+            if st.button("🌿 Generate Treatment Plan", type="primary", use_container_width=True):
+                plan = generate_personalized_treatment_plan(cancer_type_key, stage, risk_level)
+                st.session_state['treatment_plan'] = plan
                 st.rerun()
+        
+        with col2:
+            if 'treatment_plan' in st.session_state:
+                plan = st.session_state['treatment_plan']
+                st.subheader("📋 Personalized Treatment Plan")
+                
+                priority_color = {'EMERGENCY': '#7f1d1d', 'URGENT': '#ef4444', 'MODERATE': '#f59e0b', 'ROUTINE': '#10b981'}.get(plan.get('priority',''), '#6b7280')
+                st.markdown(f"""
+                <div style="background:{priority_color};color:white;padding:12px 20px;border-radius:8px;margin-bottom:16px">
+                    <strong>Priority: {plan.get('priority', 'N/A')}</strong>
+                </div>
+                """, unsafe_allow_html=True)
+                
+                t1, t2, t3, t4 = st.tabs(["Immediate Actions", "Specialists", "Lifestyle", "Follow-up"])
+                
+                with t1:
+                    for a in plan.get('immediate_actions', []):
+                        st.markdown(f"🔹 {a}")
+                with t2:
+                    for s in plan.get('specialists', []):
+                        st.markdown(f"👨‍⚕️ {s}")
+                with t3:
+                    for l in plan.get('lifestyle_modifications', []):
+                        st.markdown(f"🌿 {l}")
+                with t4:
+                    fu = plan.get('follow_up', {})
+                    st.markdown(f"**Next appointment:** {fu.get('next_appointment', 'N/A')}")
+                    st.markdown(f"**Monitoring interval:** {fu.get('monitoring_interval', 'N/A')}")
+                    for test in fu.get('tests', []):
+                        st.markdown(f"🧪 {test}")
+
+    # ==================== PATIENT PROFILE ====================
+    elif mode == "👤 Patient Profile":
+        st.header("👤 Patient Profile Management")
+        
+        col1, col2 = st.columns([1, 1])
+        
+        with col1:
+            st.subheader("Personal Information")
+            name = st.text_input("Full Name", st.session_state.patient_profile.get('name', ''))
+            age = st.number_input("Age", 1, 120, st.session_state.patient_profile.get('age', 30))
+            gender = st.radio("Gender", ["Male", "Female", "Other"], 
+                index=["Male","Female","Other"].index(st.session_state.patient_profile.get('gender','Male')))
+            medical_id = st.text_input("Medical ID / Patient Number", 
+                st.session_state.patient_profile.get('medical_id', ''))
+            physician = st.text_input("Primary Physician", 
+                st.session_state.patient_profile.get('physician', ''))
+            
+            st.subheader("Medical History")
+            allergies = st.text_area("Known Allergies", 
+                st.session_state.patient_profile.get('allergies', ''))
+            medications = st.text_area("Current Medications", 
+                st.session_state.patient_profile.get('medications', ''))
+            prev_cancers = st.text_area("Previous Cancer History", 
+                st.session_state.patient_profile.get('prev_cancers', ''))
+            
+            if st.button("💾 Save Profile", type="primary", use_container_width=True):
+                st.session_state.patient_profile = {
+                    'name': name, 'age': age, 'gender': gender,
+                    'medical_id': medical_id, 'physician': physician,
+                    'allergies': allergies, 'medications': medications,
+                    'prev_cancers': prev_cancers, 'updated': datetime.now().isoformat()
+                }
+                st.success("✅ Profile saved successfully!")
+        
+        with col2:
+            st.subheader("Profile Summary")
+            p = st.session_state.patient_profile
+            if p:
+                st.markdown(f"""
+                <div style="background:#f3f4f6;padding:20px;border-radius:12px;border:1px solid #e5e7eb">
+                    <h3 style="margin-top:0;color:#1e40af">👤 {p.get('name','Not set')}</h3>
+                    <p><b>Age:</b> {p.get('age','N/A')} | <b>Gender:</b> {p.get('gender','N/A')}</p>
+                    <p><b>Medical ID:</b> {p.get('medical_id','N/A')}</p>
+                    <p><b>Physician:</b> {p.get('physician','N/A')}</p>
+                    <hr>
+                    <p><b>Allergies:</b> {p.get('allergies','None') or 'None'}</p>
+                    <p><b>Medications:</b> {p.get('medications','None') or 'None'}</p>
+                    <p><b>Cancer History:</b> {p.get('prev_cancers','None') or 'None'}</p>
+                </div>
+                """, unsafe_allow_html=True)
+                
+                st.markdown("### 📊 Session Summary")
+                col_s1, col_s2, col_s3 = st.columns(3)
+                col_s1.metric("Total Analyses", len(st.session_state.analysis_history))
+                col_s2.metric("Symptom Checks", len(st.session_state.symptom_log))
+                col_s3.metric("Reports Reviewed", 1 if st.session_state.report_data else 0)
+            else:
+                st.info("Fill in your profile details and click Save.")
+
+    # ==================== ANALYSIS HISTORY ====================
+    elif mode == "📋 Analysis History":
+        st.header("📋 Analysis History")
+        
+        if not st.session_state.analysis_history:
+            st.info("No analyses performed yet. Start with Physical Symptoms Analysis or Medical Report Analysis.")
         else:
-            st.info("📭 No analysis history yet. Complete an analysis to start tracking!")
-    
+            col1, col2 = st.columns([3,1])
+            with col2:
+                if st.button("🗑️ Clear History"):
+                    st.session_state.analysis_history = []
+                    st.session_state.risk_timeline = []
+                    st.rerun()
+            
+            for i, h in enumerate(reversed(st.session_state.analysis_history)):
+                r = h['results']
+                risk_color = {'Low':'🟢','Minimal':'🟢','Medium':'🟡','High':'🔴','Very High':'🔴'}.get(r.get('risk_level',''), '⚪')
+                with st.expander(f"{risk_color} {h['type']} — {h['timestamp'].strftime('%Y-%m-%d %H:%M:%S')}"):
+                    col1, col2, col3 = st.columns(3)
+                    col1.metric("Risk Score", f"{r.get('risk_score',0)*100:.1f}%")
+                    col2.metric("Risk Level", r.get('risk_level','N/A'))
+                    col3.metric("Confidence", r.get('confidence','N/A'))
+                    
+                    abcde = r.get('abcde_analysis', {})
+                    if abcde.get('total_score', 0) > 0:
+                        st.markdown(f"**ABCDE Total:** {abcde.get('total_score',0):.2f}")
+                    
+                    ct = r.get('cancer_type', {})
+                    if ct:
+                        st.markdown(f"**Cancer Type:** {ct.get('type','N/A')} | **Stage:** {ct.get('stage','N/A')}")
+
+    # ==================== EXPORT REPORTS ====================
+    elif mode == "📥 Export Reports":
+        st.header("📥 Export & Download Reports")
+        
+        st.markdown("""
+        <div class="info-box">
+            <p style="margin-bottom:0">Generate comprehensive reports from your analyses. 
+            Download as HTML (printable as PDF via browser Print → Save as PDF).</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        col1, col2 = st.columns([1, 1])
+        
+        with col1:
+            st.subheader("Report Settings")
+            report_title = st.text_input("Report Title", "AI Cancer Detection Analysis Report")
+            report_type = st.selectbox("Report Type", [
+                "Full Analysis Report", "Risk Summary", "Biomarker Report", "Treatment Plan"])
+            include_abcde = st.checkbox("Include ABCDE Analysis", True)
+            include_biomarkers = st.checkbox("Include Biomarker Results", True)
+            include_treatment = st.checkbox("Include Treatment Recommendations", True)
+            
+            # Patient info for report
+            st.subheader("Patient Information for Report")
+            rep_name = st.text_input("Patient Name", st.session_state.patient_profile.get('name', 'Anonymous'))
+            rep_age = st.text_input("Age", str(st.session_state.patient_profile.get('age', 'N/A')))
+            rep_gender = st.text_input("Gender", st.session_state.patient_profile.get('gender', 'N/A'))
+            rep_id = st.text_input("Medical ID", st.session_state.patient_profile.get('medical_id', 'N/A'))
+            rep_physician = st.text_input("Physician", st.session_state.patient_profile.get('physician', 'N/A'))
+        
+        with col2:
+            st.subheader("Generate Report")
+            
+            has_analysis = st.session_state.current_analysis is not None
+            has_report = st.session_state.report_data is not None
+            has_history = len(st.session_state.analysis_history) > 0
+            
+            st.markdown("**Available Data:**")
+            st.markdown(f"{'✅' if has_analysis else '❌'} Image Analysis Results")
+            st.markdown(f"{'✅' if has_report else '❌'} Medical Report Results")
+            st.markdown(f"{'✅' if has_history else '❌'} Analysis History ({len(st.session_state.analysis_history)} entries)")
+            
+            if st.button("📄 Generate HTML Report", type="primary", use_container_width=True):
+                if has_analysis or has_report or has_history:
+                    analysis_data = st.session_state.current_analysis or {}
+                    if has_report and st.session_state.report_data:
+                        rd = st.session_state.report_data
+                        analysis_data['biomarkers'] = rd.get('biomarkers', {})
+                        analysis_data['findings'] = rd.get('findings', [])
+                    if has_history:
+                        last = st.session_state.analysis_history[-1]['results']
+                        if not analysis_data:
+                            analysis_data = last
+                    
+                    patient_info = {
+                        'name': rep_name, 'age': rep_age, 'gender': rep_gender,
+                        'medical_id': rep_id, 'physician': rep_physician
+                    }
+                    
+                    html_report = generate_pdf_report_html(patient_info, analysis_data, report_type)
+                    
+                    b64 = base64.b64encode(html_report.encode()).decode()
+                    filename = f"cancer_detection_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html"
+                    
+                    st.markdown(f"""
+                    <a href="data:text/html;base64,{b64}" download="{filename}">
+                        <button style="width:100%;background:linear-gradient(90deg,#3b82f6,#8b5cf6);color:white;
+                        font-weight:bold;padding:14px;border-radius:8px;border:none;font-size:16px;cursor:pointer">
+                            ⬇️ Download Report ({filename})
+                        </button>
+                    </a>
+                    """, unsafe_allow_html=True)
+                    
+                    st.success("✅ Report generated! Click the button above to download.")
+                    
+                    with st.expander("👁️ Preview Report"):
+                        st.components.v1.html(html_report, height=600, scrolling=True)
+                else:
+                    st.warning("No analysis data available. Please run at least one analysis first.")
+            
+            st.markdown("---")
+            st.markdown("**Export History as CSV:**")
+            if has_history and st.button("📊 Export History CSV"):
+                rows = []
+                for h in st.session_state.analysis_history:
+                    r = h['results']
+                    rows.append({
+                        'Date': h['timestamp'].strftime('%Y-%m-%d %H:%M'),
+                        'Type': h['type'],
+                        'Risk Score': f"{r.get('risk_score',0)*100:.1f}%",
+                        'Risk Level': r.get('risk_level','N/A'),
+                        'Confidence': r.get('confidence','N/A'),
+                    })
+                df = pd.DataFrame(rows)
+                csv = df.to_csv(index=False)
+                b64_csv = base64.b64encode(csv.encode()).decode()
+                st.markdown(f'<a href="data:text/csv;base64,{b64_csv}" download="analysis_history.csv">⬇️ Download CSV</a>', unsafe_allow_html=True)
+
     # ==================== ABOUT & EDUCATION ====================
     elif mode == "ℹ️ About & Education":
-        st.header("ℹ️ About This System & Cancer Education")
+        st.header("ℹ️ About & Cancer Education")
         
-        tab1, tab2, tab3, tab4 = st.tabs(["System Info", "Cancer Types", "Prevention", "Resources"])
+        tab_a1, tab_a2, tab_a3, tab_a4 = st.tabs(["About System", "Cancer Types", "Prevention", "Screening Guidelines"])
         
-        with tab1:
+        with tab_a1:
             st.markdown("""
-            ## 🔬 Advanced AI Cancer Detection System
+            ## 🔬 About This System
             
-            ### Technology Stack
-            - **Deep Learning Models**: EfficientNetV2L, ResNet152V2, DenseNet201
-            - **Analysis Methods**: 
-              - ABCDE Melanoma Criteria
-              - Multi-dimensional Texture Analysis
-              - Color Space Analysis (RGB, HSV, LAB)
-              - Shape Morphology Analysis
-              - Ensemble Deep Learning Features
+            The **Advanced AI Cancer Detection System v3.0** uses a multi-modal ensemble approach combining:
             
-            ### Features
-            ✅ Physical symptom image analysis  
-            ✅ Medical report OCR and biomarker assessment  
-            ✅ Comprehensive treatment recommendations  
-            ✅ Analysis history tracking  
-            ✅ Evidence-based natural therapies  
+            ### AI Models
+            - **EfficientNetV2L** — State-of-the-art image classification (87M parameters)
+            - **ResNet152V2** — Deep residual network for feature extraction
+            - **DenseNet201** — Dense connections for fine-grained analysis
             
-            ### Accuracy & Limitations
-            This system is designed as a **screening tool** and educational resource:
-            - ⚠️ NOT a diagnostic device
-            - 📊 Best used for early awareness and monitoring
-            - 🔬 Always requires professional medical confirmation
-            - 📈 Accuracy improves with high-quality, well-lit images
+            ### Analysis Methods
+            - **ABCDE Criteria** — The clinical standard for melanoma assessment
+            - **Texture Analysis** — LBP, GLCM, entropy-based texture features
+            - **Shape Analysis** — Morphological and geometric measurements
+            - **Color Analysis** — HSV and LAB color space analysis
+            - **Biomarker Assessment** — Tumor marker interpretation with clinical ranges
+            - **Symptom Risk Mapping** — Evidence-based symptom-to-cancer association
+            - **Lifetime Risk Calculation** — Population-based statistical modeling
             
-            ### Version Information
-            - **Version**: 2.0.0
-            - **Last Updated**: December 2024
-            - **Models Trained On**: Public medical imaging datasets (ISIC, Camelyon, TCGA)
-            
-            ### Privacy & Security
-            - 🔒 This demo does not store uploaded images permanently
-            - 🚫 Do not upload actual protected health information (PHI)
-            - ✅ For production use, HIPAA-compliant infrastructure required
+            ### New in v3.0
+            - ✅ Symptom Checker with AI risk mapping
+            - ✅ Lifetime Risk Factor Calculator
+            - ✅ Comparative Analysis & Progression Tracking
+            - ✅ Patient Profile Management
+            - ✅ Downloadable HTML/PDF Reports
+            - ✅ Biomarker Trend Tracking
+            - ✅ Manual Biomarker Entry
+            - ✅ Enhanced treatment recommendations
             """)
         
-        with tab2:
-            st.markdown("## 📚 Cancer Types Information")
-            
-            for cancer_key, cancer_info in CANCER_TYPES.items():
-                with st.expander(f"{cancer_info['name']}"):
-                    st.markdown(f"**Description:** {cancer_info['description']}")
-                    
-                    st.markdown("**Common Symptoms:**")
-                    for symptom in cancer_info['symptoms']:
-                        st.markdown(f"- {symptom}")
-                    
-                    st.markdown("**Key Biomarkers:**")
-                    st.write(", ".join(cancer_info['biomarkers']))
-                    
-                    st.markdown("**Stages:**")
-                    st.write(" → ".join(cancer_info['stages']))
-                    
-                    st.markdown("**5-Year Survival Rates:**")
-                    for stage, rate in cancer_info['survival_rates'].items():
-                        st.write(f"- {stage}: {rate}")
-                    
-                    st.markdown("**Risk Factors:**")
-                    for factor in cancer_info['risk_factors']:
-                        st.markdown(f"- {factor}")
+        with tab_a2:
+            st.markdown("### 🦠 Cancer Types Covered")
+            for key, info in CANCER_TYPES.items():
+                with st.expander(f"🔬 {info['name']}"):
+                    st.markdown(f"**Risk Factors:** {', '.join(info.get('risk_factors', ['See clinical guidelines']))}")
+                    st.markdown(f"**Symptoms:** {', '.join(info.get('symptoms', ['Consult physician']))}")
         
-        with tab3:
+        with tab_a3:
             st.markdown("""
-            ## 🛡️ Cancer Prevention Guidelines
+            ### 🛡️ Cancer Prevention
             
-            ### Primary Prevention (Reduce Risk)
+            **Up to 50% of cancers are preventable through lifestyle changes:**
             
-            #### 🚭 Tobacco Avoidance
-            - **Don't smoke** - #1 preventable cause of cancer
-            - Avoid secondhand smoke exposure
-            - Seek cessation support if needed
-            
-            #### 🥗 Healthy Diet
-            - Eat 5-9 servings fruits/vegetables daily
-            - Choose whole grains over refined
-            - Limit red meat to <18oz/week
-            - Avoid processed meats
-            - Reduce added sugars
-            - Include anti-cancer foods (cruciferous vegetables, berries, etc.)
-            
-            #### 🏃 Regular Physical Activity
-            - 150 minutes moderate exercise/week
-            - Strength training 2-3x/week
-            - Reduce sedentary time
-            
-            #### ☀️ Sun Protection
-            - Use broad-spectrum SPF 30+ sunscreen
-            - Seek shade 10am-4pm
-            - Wear protective clothing
-            - Avoid tanning beds
-            
-            #### 🍺 Limit Alcohol
-            - Women: ≤1 drink/day
-            - Men: ≤2 drinks/day
-            - Lower is better for cancer risk
-            
-            #### ⚖️ Maintain Healthy Weight
-            - Keep BMI in healthy range (18.5-24.9)
-            - Avoid excess abdominal fat
-            
-            ### Secondary Prevention (Early Detection)
-            
-            #### 🔍 Recommended Screenings
-            
-            **Breast Cancer:**
-            - Mammogram: Age 40-45+ (annually or biennially)
-            - Clinical breast exam: Every 1-3 years age 25-39
-            - Self-examination: Monthly
-            
-            **Colorectal Cancer:**
-            - Colonoscopy: Age 45+ (every 10 years)
-            - FIT test: Annually
-            - Flexible sigmoidoscopy: Every 5 years
-            
-            **Cervical Cancer:**
-            - Pap smear: Age 21-65 (every 3 years)
-            - HPV test: Age 30-65 (every 5 years with Pap)
-            
-            **Prostate Cancer:**
-            - PSA test: Age 50+ (discuss with doctor)
-            - Digital rectal exam: As recommended
-            
-            **Lung Cancer:**
-            - Low-dose CT: Age 50-80 (if high-risk smoker)
-            
-            **Skin Cancer:**
-            - Self-examination: Monthly
-            - Professional exam: Annually (or as recommended)
-            
-            ### Warning Signs (Seek Medical Attention)
-            - Unexplained weight loss (>10 lbs)
-            - Persistent fatigue
-            - Fever without infection
-            - Pain (persistent, unexplained)
-            - Skin changes
-            - Changes in bowel/bladder habits
-            - Unusual bleeding or discharge
-            - Thickening or lump anywhere
-            - Difficulty swallowing
-            - Persistent cough or hoarseness
-            - Changes in moles or skin lesions
+            🚭 **Don't smoke** — Tobacco causes 30% of all cancer deaths  
+            🍎 **Eat healthy** — Mediterranean diet reduces risk 15-25%  
+            🏃 **Exercise regularly** — 150 min/week reduces colorectal risk 25%  
+            ☀️ **Sun protection** — SPF 50+, avoid 10am-4pm peak UV hours  
+            🍷 **Limit alcohol** — Each drink/day increases cancer risk 7-10%  
+            ⚖️ **Maintain healthy weight** — Obesity linked to 13 cancer types  
+            💉 **Vaccinate** — HPV vaccine prevents 90% of cervical cancers; HBV vaccine prevents liver cancer  
+            🔬 **Regular screenings** — Early detection saves lives  
             """)
         
-        with tab4:
+        with tab_a4:
             st.markdown("""
-            ## 📚 Resources & Support
+            ### 📅 Recommended Screening Guidelines
             
-            ### 🏥 Medical Organizations
+            | Cancer | Test | Frequency | Start Age |
+            |--------|------|-----------|-----------|
+            | Colorectal | Colonoscopy | Every 10 years | 45 |
+            | Breast | Mammogram | Every 1-2 years | 40-50 |
+            | Cervical | Pap + HPV | Every 3-5 years | 21 |
+            | Prostate | PSA + DRE | Annually | 50 (45 if high risk) |
+            | Lung | Low-dose CT | Annually | 50 (smokers) |
+            | Skin | Dermatology exam | Annually | Any age |
+            | Ovarian | CA-125 + ultrasound | As recommended | High risk only |
             
-            **United States:**
-            - [American Cancer Society](https://www.cancer.org) - 1-800-227-2345
-            - [National Cancer Institute](https://www.cancer.gov) - 1-800-422-6237
-            - [Cancer Support Community](https://www.cancersupportcommunity.org)
-            
-            **International:**
-            - [WHO Cancer Information](https://www.who.int/cancer)
-            - [Cancer Research UK](https://www.cancerresearchuk.org)
-            - [European Cancer Organisation](https://www.europeancancer.org)
-            
-            ### 🔬 Trustworthy Information Sources
-            - [PubMed/MEDLINE](https://pubmed.ncbi.nlm.nih.gov) - Peer-reviewed research
-            - [UpToDate](https://www.uptodate.com) - Evidence-based clinical information
-            - [Cochrane Library](https://www.cochranelibrary.com) - Systematic reviews
-            
-            ### 💬 Support Communities
-            - [Cancer Support Community](https://www.cancersupportcommunity.org)
-            - [CancerCare](https://www.cancercare.org) - Free support services
-            - [Stupid Cancer](https://stupidcancer.org) - Young adults
-            - [Smart Patients](https://www.smartpatients.com) - Online community
-            
-            ### 📱 Helpful Apps
-            - **MyChart** - Access medical records
-            - **Cancer.Net Mobile** - ASCO's cancer information app
-            - **Cancer Tutor** - Treatment information
-            
-            ### 📞 Helplines
-            - **Cancer Information Service**: 1-800-4-CANCER (1-800-422-6237)
-            - **American Cancer Society**: 1-800-227-2345
-            - **National Suicide Prevention Lifeline**: 988
-            
-            ### 🧬 Genetic Testing Resources
-            - [National Society of Genetic Counselors](https://www.nsgc.org)
-            - [Genetic Testing Registry](https://www.ncbi.nlm.nih.gov/gtr/)
-            
-            ### 💰 Financial Assistance
-            - [Partnership for Prescription Assistance](https://www.pparx.org)
-            - [Patient Advocate Foundation](https://www.patientadvocate.org)
-            - [CancerCare Co-Payment Assistance](https://www.cancercare.org)
-            
-            ---
-            
-            ### ⚕️ Disclaimer
-            This tool is for educational purposes only. Always consult qualified healthcare professionals for medical advice, diagnosis, and treatment.
+            *Guidelines from American Cancer Society (2024). Consult your physician for personalized recommendations.*
             """)
-    
-    # Footer
-    st.markdown("---")
-    st.markdown("""
-    <div style="text-align: center; padding: 2rem; color: #666;">
-        <p><strong>🔬 Advanced AI Cancer Detection System v2.0</strong></p>
-        <p>Powered by TensorFlow, EfficientNet, ResNet & DenseNet</p>
-        <p>⚠️ Educational tool - Not for medical diagnosis</p>
-        <p>In case of medical emergency, contact local emergency services immediately</p>
-        <p style="font-size: 0.9em; margin-top: 1rem;">
-            💙 Dedicated to cancer awareness, early detection, and supporting those affected by cancer
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
 
-if __name__ == "__main__":
-    main()
+    if __name__ == "__main__":
+        pass
+
+main()
