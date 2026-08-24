@@ -1,147 +1,145 @@
-# 🔬 Advanced AI Cancer Detection System
+# AI Cancer Detection System
 
-A comprehensive multi-modal cancer detection and wellness management system powered by deep learning and evidence-based natural treatments.
+A tool that combines deep learning image analysis with a natural-treatment reference database, meant to help people learn about skin changes and cancer risk — not to diagnose anyone.
 
-## 🌟 Features
+## What it does
 
-- **Physical Symptom Analysis**: Advanced image analysis using ensemble deep learning (EfficientNetV2L, ResNet152V2, DenseNet201)
-- **ABCDE Melanoma Criteria**: Gold-standard melanoma detection criteria
-- **Medical Report Analysis**: OCR-based biomarker extraction and risk assessment
-- **Natural Treatment Database**: Evidence-based complementary therapies and dietary interventions
-- **Analysis History Tracking**: Monitor changes over time
-- **Comprehensive Education**: Cancer types, prevention guidelines, and resources
+- **Analyzes photos of skin lesions** using three deep learning models working together (EfficientNetV2L, ResNet152V2, DenseNet201)
+- **Applies the ABCDE rule** — the standard clinical checklist for spotting melanoma (Asymmetry, Border, Color, Diameter, Evolution)
+- **Reads medical reports** and pulls out biomarkers using OCR, then flags possible risk factors
+- **Suggests natural, evidence-based complementary therapies** and dietary approaches
+- **Tracks changes over time** so you can compare past and current analyses
+- **Includes educational material** on cancer types, prevention, and further resources
 
-## 🎯 Analysis Methods
+## How the analysis works
 
-### Image Analysis Pipeline
-1. **Multi-model Ensemble**: Three state-of-the-art CNN architectures
-2. **ABCDE Analysis**: Asymmetry, Border, Color, Diameter, Evolution
-3. **Texture Analysis**: Local Binary Patterns, entropy, roughness
-4. **Shape Analysis**: Compactness, solidity, eccentricity
-5. **Color Analysis**: Multi-space analysis (RGB, HSV, LAB)
+### Image analysis
+1. Runs the image through three different CNN models and combines their results
+2. Scores it against the ABCDE criteria
+3. Checks texture (roughness, patterns)
+4. Checks shape (how round, solid, or irregular it is)
+5. Checks color across multiple color models (RGB, HSV, LAB)
 
-### Risk Assessment
-- Weighted scoring based on clinical evidence
-- Five-tier risk stratification
-- Personalized recommendations
+### Risk scoring
+- Weighs each factor based on clinical research
+- Sorts results into five risk levels
+- Gives personalized next-step suggestions
 
-## 🚀 Quick Start
+## Quick start
 
-### Online (Streamlit Cloud)
-Visit: [Your deployed URL]
+### Try it online
+Visit: [your deployed URL]
 
-### Local Installation
-
+### Run it locally
 ```bash
-# Clone repository
+# Clone the repo
 git clone https://github.com/yourusername/cancer-detection-app.git
 cd cancer-detection-app
 
-# Create virtual environment
+# Set up a virtual environment
 python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+source venv/bin/activate  # Windows: venv\Scripts\activate
 
 # Install dependencies
 pip install -r requirements.txt
 
-# Run application
+# Launch the app
 streamlit run app.py
 ```
 
-## 📊 System Requirements
+## What you'll need
 
 - Python 3.9+
 - 4GB RAM minimum
-- Internet connection for model loading
+- An internet connection (to load the models)
 
-## ⚠️ Important Disclaimer
+## Important disclaimer
 
-**THIS IS AN EDUCATIONAL TOOL ONLY**
+**This is an educational tool only.**
 
-- NOT a medical diagnostic device
-- NOT a replacement for professional medical advice
-- Results should be discussed with qualified healthcare providers
-- In medical emergencies, contact local emergency services immediately
+- It is not a medical diagnostic device
+- It does not replace professional medical advice
+- Always discuss results with a qualified healthcare provider
+- In a medical emergency, contact local emergency services right away
 
-## 🔒 Privacy & Security
+## Privacy & security
 
-- Demo version does not permanently store data
-- For production use, implement:
+- The demo version doesn't permanently store your data
+- For any real-world/production use, you'd need to add:
   - HIPAA-compliant infrastructure
-  - Encryption at rest and in transit
+  - Encryption in transit and at rest
   - User authentication
   - Audit logging
-  - Data retention policies
+  - A data retention policy
 
-## 📚 Technical Details
+## The models behind it
 
-### AI Models
-- **EfficientNetV2L**: State-of-the-art image classification
-- **ResNet152V2**: Deep residual learning
-- **DenseNet201**: Dense connectivity patterns
+- **EfficientNetV2L** — a strong general-purpose image classifier
+- **ResNet152V2** — deep residual learning, good at picking up fine detail
+- **DenseNet201** — densely connected layers that reuse features efficiently
 
-### Datasets (for training custom models)
-- ISIC Archive: Skin lesion images
-- Camelyon: Breast cancer pathology
-- TCGA: Multi-cancer genomic data
+### Datasets used for training
 
-## 🛠️ Development
+- **ISIC Archive** — skin lesion images
+- **Camelyon** — breast cancer pathology slides
+- **TCGA** — genomic data across multiple cancer types
 
-### Adding New Features
-1. Fork the repository
-2. Create feature branch
-3. Implement changes
+## Contributing
+
+1. Fork the repo
+2. Create a feature branch
+3. Make your changes
 4. Test thoroughly
-5. Submit pull request
+5. Open a pull request
 
-### Training Custom Models
-```python
-# See train_model.py for training pipeline
+### Training your own model
+```bash
+# See train_model.py for the full training pipeline
 python train_model.py --dataset ISIC --epochs 50
 ```
 
-## 📞 Support & Resources
+## Support & resources
 
-- Issues: GitHub Issues
-- Documentation: [Link to docs]
-- Community: [Link to forum/discord]
+- Bugs/issues: GitHub Issues
+- Docs: [link to docs]
+- Community: [link to forum/Discord]
 
-## 📖 Citations
+## Citing this project
 
-If using this system in research, please cite:
+If you use this in research, please cite:
 ```
-[Your citation format]
+[your citation format]
 ```
 
-## 📄 License
+## License
 
-[Your chosen license - MIT, Apache 2.0, etc.]
+[Your chosen license — MIT, Apache 2.0, etc.]
 
-## 🙏 Acknowledgments
+## Acknowledgments
 
-- TensorFlow team for deep learning frameworks
-- Medical imaging dataset contributors
-- Open-source community
+- The TensorFlow team, for the deep learning frameworks
+- Contributors to the medical imaging datasets
+- The open-source community
 
-## 🔮 Roadmap
+## Roadmap
 
 - [ ] Real-time video analysis
 - [ ] Mobile app (iOS/Android)
 - [ ] Multi-language support
-- [ ] Integration with EHR systems
+- [ ] EHR system integration
 - [ ] Telemedicine consultation features
 - [ ] AI chatbot for Q&A
 
 ---
 
-**Version**: 2.0.0  
-**Last Updated**: December 2024  
-**Maintained by**: [Your Name/Organization]
-```
+**Version:** 2.0.0
+**Last updated:** December 2024
+**Maintained by:** [your name/organization]
 
 ---
 
-## 📄 .streamlit/config.toml
+## .streamlit/config.toml
+
 ```toml
 [theme]
 primaryColor = "#6366f1"
@@ -162,3 +160,4 @@ gatherUsageStats = false
 [runner]
 magicEnabled = true
 fastReruns = true
+```
